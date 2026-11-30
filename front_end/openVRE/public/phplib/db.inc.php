@@ -24,3 +24,7 @@ $GLOBALS['sampleDataCol']   = $databaseConnection->sampleData;
 $GLOBALS['actionLogs']      = $databaseConnection->action_logs;
 $GLOBALS['rolePermissions']      = $databaseConnection->role_permissions;
 $GLOBALS['sitesCol']   = $databaseConnection->sites;
+$GLOBALS['ehdsDatasetsCol']  = $databaseConnection->ehds_datasets;
+$GLOBALS['ehdsPermitsCol']   = $databaseConnection->ehds_permits;
+$GLOBALS['ehdsOutputsCol']   = $databaseConnection->ehds_output_requests;
+$GLOBALS['ehdsAuditCol']     = $databaseConnection->ehds_audit;

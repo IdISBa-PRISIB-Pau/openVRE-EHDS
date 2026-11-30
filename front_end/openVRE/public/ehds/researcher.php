@@ -1,0 +1,177 @@
+<?php
+
+use OpenVRE\Permission;
+
+require __DIR__ . "/../../config/bootstrap.php";
+redirectOutside();
+
+if (!ehdsCan(Permission::RequestPermit)) {
+	redirect($GLOBALS['BASEURL'] . "workspace/");
+}
+
+ehdsExpirePermits();
+
+$ehdsTitle = "Permits & results";
+$internalId = $_SESSION['internalUserId'];
+$projects = getProjects_byOwner();
+$available = ehdsListDatasets(['state' => 'available']);
+$permits = ehdsListPermits(['ownerInternalId' => $internalId]);
+$datasetTitles = [];
+foreach (ehdsListDatasets() as $d) {
+	$datasetTitles[$d['_id']] = $d['title'];
+}
+
+// files that can be released: results in permit-bound projects, never the source datasets
+$activeCodes = [];
+foreach ($permits as $p) {
+	if (ehdsPermitIsActive($p)) {
+		$activeCodes[$p['projectCode']] = true;
+	}
+}
+$resultFiles = [];
+if ($activeCodes) {
+	$cursor = $GLOBALS['filesCol']->find([
+		'owner' => $internalId,
+		'type' => 'file',
+		'project' => ['$in' => array_keys($activeCodes)],
+		'path' => ['$not' => new MongoDB\BSON\Regex('/ehds/')],
+	], ['sort' => ['mtime' => -1], 'limit' => 500]);
+	$resultFiles = iterator_to_array($cursor, false);
+}
+$releases = ehdsListReleases(['ownerInternalId' => $internalId]);
+$releaseByFile = [];
+foreach (array_reverse($releases) as $r) {
+	foreach ($r['files'] as $f) {
+		$releaseByFile[$f['fileId']] = $r;
+	}
+}
+
+require __DIR__ . "/layout_top.inc.php";
+
+?>
+<div class="row">
+	<div class="col-md-12">
+		<div class="portlet light bordered">
+			<div class="portlet-title">
+				<div class="caption"><span class="caption-subject font-dark bold uppercase">My data permits</span></div>
+			</div>
+			<div class="portlet-body">
+				<table class="table table-striped table-bordered">
+					<thead>
+						<tr><th>Project</th><th>Datasets</th><th>Status</th><th>Valid until</th><th>HDAB decision</th><th></th></tr>
+					</thead>
+					<tbody>
+						<?php foreach ($permits as $p): ?>
+							<tr>
+								<td><?php echo ehdsH($p['projectName']); ?></td>
+								<td><?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></td>
+								<td><?php echo ehdsH($p['status'] === 'approved' && !ehdsPermitIsActive($p) ? 'not active' : $p['status']); ?></td>
+								<td><?php echo ehdsH(ehdsDate($p['validTo'] ?? '')); ?></td>
+								<td><?php echo ehdsH($p['justification'] ?? ''); ?><?php if (!empty($p['conditions'])): ?><br><small>Conditions: <?php echo ehdsH($p['conditions']); ?></small><?php endif; ?></td>
+								<td>
+									<?php if (ehdsPermitIsActive($p)): ?>
+										<form action="applib/ehdsAction.php" method="post">
+											<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+											<input type="hidden" name="op" value="permit_attach">
+											<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
+											<button class="btn btn-xs green" type="submit"><?php echo empty($p['attachedAt']) ? 'Open datasets in project' : 'Refresh links'; ?></button>
+										</form>
+									<?php endif; ?>
+								</td>
+							</tr>
+						<?php endforeach; ?>
+						<?php if (!$permits): ?><tr><td colspan="6">No permit applications yet.</td></tr><?php endif; ?>
+					</tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="portlet light bordered">
+			<div class="portlet-title">
+				<div class="caption"><span class="caption-subject font-dark bold uppercase">Apply for access to datasets</span></div>
+			</div>
+			<div class="portlet-body">
+				<form action="applib/ehdsAction.php" method="post">
+					<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+					<input type="hidden" name="op" value="permit_request">
+					<div class="form-group">
+						<label>Project *</label>
+						<select class="form-control" name="project_id" required>
+							<?php foreach ($projects as $id => $pr): ?>
+								<option value="<?php echo ehdsH($id); ?>"><?php echo ehdsH($pr['name']); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+					<div class="form-group">
+						<label>Datasets *</label>
+						<?php foreach ($available as $d): ?>
+							<div class="checkbox"><label><input type="checkbox" name="dataset_ids[]" value="<?php echo ehdsH($d['_id']); ?>"> <?php echo ehdsH($d['title']); ?> <small>(<?php echo ehdsH($d['holderOrg']); ?>)</small> <?php echo ehdsH($d['description']); ?></label></div>
+						<?php endforeach; ?>
+						<?php if (!$available): ?><p>No datasets are available yet.</p><?php endif; ?>
+					</div>
+					<div class="form-group"><label>Detailed purpose *</label><textarea class="form-control" name="purpose" rows="4" required></textarea></div>
+					<div class="row">
+						<div class="col-md-6">
+							<div class="form-group"><label>Requested end date</label><input type="date" class="form-control" name="requested_until"></div>
+						</div>
+						<div class="col-md-6">
+							<div class="form-group"><label>Other authorised persons (e-mails, optional)</label><input type="text" class="form-control" name="team"></div>
+						</div>
+					</div>
+					<button type="submit" class="btn green"><i class="fa fa-paper-plane"></i> Submit application</button>
+				</form>
+			</div>
+		</div>
+
+		<div class="portlet light bordered">
+			<div class="portlet-title">
+				<div class="caption"><span class="caption-subject font-dark bold uppercase">Request release of results</span></div>
+			</div>
+			<div class="portlet-body">
+				<p>Results cannot be downloaded until the HDAB has checked that they contain only non-personal data. A file changed after approval needs a new request.</p>
+				<form action="applib/ehdsAction.php" method="post">
+					<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+					<input type="hidden" name="op" value="release_request">
+					<table class="table table-striped table-bordered">
+						<thead>
+							<tr><th></th><th>File</th><th>Size</th><th>Release status</th><th></th></tr>
+						</thead>
+						<tbody>
+							<?php foreach ($resultFiles as $f):
+								$r = $releaseByFile[$f['_id']] ?? null;
+								$abs = rtrim($GLOBALS['userDataDir'], '/') . '/' . $f['path'];
+								$unchanged = false;
+								if ($r) {
+									foreach ($r['files'] as $rf) {
+										if ($rf['fileId'] === $f['_id'] && is_file($abs) && $rf['size'] === filesize($abs) && $rf['mtime'] === filemtime($abs)) {
+											$unchanged = true;
+										}
+									}
+								}
+								$status = $r ? ($unchanged ? $r['status'] : 'changed since request') : '';
+								?>
+								<tr>
+									<td><input type="checkbox" name="file_ids[]" value="<?php echo ehdsH($f['_id']); ?>"></td>
+									<td><?php echo ehdsH($f['path']); ?></td>
+									<td><?php echo ehdsH(formatSize((int) $f['size'])); ?></td>
+									<td><?php echo ehdsH($status); ?><?php if ($r && !empty($r['reviewComment'])): ?><br><small><?php echo ehdsH($r['reviewComment']); ?></small><?php endif; ?></td>
+									<td>
+										<?php if ($status === 'approved' && isset($r['releasedUntil']) && $r['releasedUntil']->toDateTime()->getTimestamp() > time()): ?>
+											<a class="btn btn-xs green" href="workspace/workspace.php?op=downloadFile&fn=<?php echo urlencode($f['_id']); ?>"><i class="fa fa-download"></i> Download</a>
+										<?php endif; ?>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+							<?php if (!$resultFiles): ?><tr><td colspan="5">No result files in projects with an active permit.</td></tr><?php endif; ?>
+						</tbody>
+					</table>
+					<?php if ($resultFiles): ?>
+						<div class="form-group"><label>What are these files, and why do they contain no personal data? *</label><textarea class="form-control" name="justification" rows="3" required></textarea></div>
+						<button type="submit" class="btn green"><i class="fa fa-paper-plane"></i> Request HDAB release</button>
+					<?php endif; ?>
+				</form>
+			</div>
+		</div>
+	</div>
+</div>
+<?php require __DIR__ . "/layout_bottom.inc.php";

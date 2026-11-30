@@ -38,6 +38,16 @@ switch ($_REQUEST['uploadType']) {
 		$descrip = $_REQUEST['description'] ?? "";
 		getData_fromRepository($user, $url, $datatype, $filetype, $descrip);
 		break;
+	case 'holder':
+		header('Content-Type: application/json');
+		try {
+			$dataset = ehdsHolderUpload($_POST, $_FILES);
+			echo json_encode(['datasetId' => $dataset['_id'], 'files' => count($dataset['files'])]);
+		} catch (UnexpectedValueException $e) {
+			http_response_code(400);
+			echo json_encode(['error' => $e->getMessage()]);
+		}
+		break;
 	case 'sampleData':
 		getData_fromSampleData($user, $_REQUEST);
 		break;

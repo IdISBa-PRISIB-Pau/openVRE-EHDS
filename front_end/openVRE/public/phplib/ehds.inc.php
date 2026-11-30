@@ -1,0 +1,941 @@
+<?php
+
+/**
+ * EHDS secondary-use support (Regulation (EU) 2025/327).
+ *
+ *  - Data holders upload into an HDAB-controlled staging area (Art. 60, Art. 73(2)).
+ *  - The HDAB approves datasets, and decides data permits (Art. 68).
+ *  - Files of a permit-bound project can leave the environment only after the HDAB
+ *    has reviewed a release request (Art. 73(2)); all actions are audited (Art. 73(1)(e)).
+ */
+
+use MongoDB\BSON\UTCDateTime;
+use OpenVRE\Permission;
+
+const EHDS_ROLE_HOLDER = 'ehds-data-holder';
+const EHDS_ROLE_HDAB = 'ehds-hdab';
+const EHDS_ROLE_USER = 'ehds-data-user';
+const EHDS_MAX_PERMIT_YEARS = 10;      // Art. 68(12)
+const EHDS_DEFAULT_RELEASE_DAYS = 14;  // validity of an approved release
+
+
+/////////////////////////////////
+/////// Basics
+/////////////////////////////////
+
+function ehdsRoot(): string
+{
+    return rtrim($GLOBALS['shared'], '/') . '/ehds';
+}
+
+function ehdsStagingRoot(): string
+{
+    return ehdsRoot() . '/staging';
+}
+
+function ehdsDatasetsRoot(): string
+{
+    return ehdsRoot() . '/datasets';
+}
+
+function ehdsUserDataRoot(): string
+{
+    return rtrim($GLOBALS['userDataDir'], '/');
+}
+
+function ehdsNewId(string $prefix): string
+{
+    return $prefix . bin2hex(random_bytes(8));
+}
+
+function ehdsH($value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+function ehdsDate($value): string
+{
+    if ($value instanceof UTCDateTime) {
+        return $value->toDateTime()->format('Y-m-d H:i');
+    }
+
+    return $value ? (string) $value : '';
+}
+
+function ehdsCan(Permission $permission): bool
+{
+    if (empty($_SESSION['userId'])) {
+        return false;
+    }
+
+    static $cache = [];
+    try {
+        $userId = $_SESSION['userId'];
+        $cache[$userId] ??= getUserPermissions($userId);
+        return in_array($permission->value, $cache[$userId], true);
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
+function ehdsRequire(Permission $permission): void
+{
+    if (!ehdsCan($permission)) {
+        throw new UnexpectedValueException("Your role does not allow this operation ({$permission->value}).");
+    }
+}
+
+function ehdsFlash(string $type, string $message): void
+{
+    $_SESSION['ehds_flash'][] = ['type' => $type, 'msg' => $message];
+}
+
+function ehdsCsrfToken(): string
+{
+    if (empty($_SESSION['ehds_csrf'])) {
+        $_SESSION['ehds_csrf'] = bin2hex(random_bytes(16));
+    }
+
+    return $_SESSION['ehds_csrf'];
+}
+
+function ehdsCheckCsrf(): void
+{
+    $sent = $_POST['csrf'] ?? '';
+    if (!is_string($sent) || !hash_equals($_SESSION['ehds_csrf'] ?? '', $sent)) {
+        throw new UnexpectedValueException("Invalid or missing form token. Reload the page and try again.");
+    }
+}
+
+/**
+ * Append-only audit trail. Fails closed: when the entry cannot be written, the caller's operation is aborted.
+ */
+function ehdsAudit(string $event, array $context = []): void
+{
+    $GLOBALS['ehdsAuditCol']->insertOne([
+        'ts' => new UTCDateTime(),
+        'event' => $event,
+        'actor' => $_SESSION['userId'] ?? 'system',
+        'actorInternalId' => $_SESSION['internalUserId'] ?? null,
+        'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
+        'context' => $context,
+    ]);
+}
+
+function ehdsInlineViewAllowed(): bool
+{
+    return !empty($GLOBALS['EHDS_ALLOW_INLINE_VIEW']);
+}
+
+
+/////////////////////////////////
+/////// Datasets (data holder / HDAB)
+/////////////////////////////////
+
+function ehdsGetDataset(string $id): ?array
+{
+    return $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $id]);
+}
+
+function ehdsListDatasets(array $filter = []): array
+{
+    return iterator_to_array($GLOBALS['ehdsDatasetsCol']->find($filter, ['sort' => ['createdAt' => -1]]), false);
+}
+
+function ehdsEnsureDir(string $path): void
+{
+    if (!is_dir($path) && !mkdir($path, 0770, true) && !is_dir($path)) {
+        throw new UnexpectedValueException("Cannot create directory $path");
+    }
+}
+
+/**
+ * Data holder uploads one or more files into staging. Creates the dataset on first call,
+ * appends to it when $input['dataset_id'] is given.
+ */
+function ehdsHolderUpload(array $input, array $files): array
+{
+    ehdsRequire(Permission::UploadDataset);
+
+    $holderId = $_SESSION['userId'];
+    $datasetId = trim((string) ($input['dataset_id'] ?? ''));
+
+    if ($datasetId !== '') {
+        $dataset = $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $datasetId, 'holderUserId' => $holderId]);
+        if (!$dataset || $dataset['state'] !== 'staged') {
+            throw new UnexpectedValueException("Dataset not found or no longer open for uploads.");
+        }
+    } else {
+        $title = sanitizeString($input['title'] ?? '');
+        if ($title === '') {
+            throw new UnexpectedValueException("A dataset title is required.");
+        }
+
+        $user = getUserById($holderId);
+        $dataset = [
+            '_id' => ehdsNewId('DS'),
+            'title' => $title,
+            'description' => sanitizeString($input['description'] ?? ''),
+            'holderOrg' => sanitizeString($input['holder_org'] ?? '') ?: $user->getInstitution(),
+            'holderUserId' => $holderId,
+            'dataType' => sanitizeString($input['data_type'] ?? ''),
+            'format' => sanitizeString($input['format'] ?? ''),
+            'state' => 'staged',
+            'files' => [],
+            'createdAt' => new UTCDateTime(),
+        ];
+        $GLOBALS['ehdsDatasetsCol']->insertOne($dataset);
+        ehdsAudit('dataset.created', ['datasetId' => $dataset['_id'], 'title' => $title]);
+    }
+
+    $uploads = ehdsNormaliseUploads($files['files'] ?? null);
+    if (!$uploads) {
+        throw new UnexpectedValueException("Select at least one file to upload.");
+    }
+
+    $dir = ehdsStagingRoot() . '/' . $dataset['_id'];
+    ehdsEnsureDir($dir);
+    $known = array_column((array) $dataset['files'], 'name');
+
+    $added = [];
+    foreach ($uploads as $upload) {
+        if ($upload['error'] !== UPLOAD_ERR_OK) {
+            throw new UnexpectedValueException("Upload error (code {$upload['error']}) for '{$upload['name']}'.");
+        }
+        if ($upload['size'] <= 0) {
+            throw new UnexpectedValueException("File '{$upload['name']}' is empty.");
+        }
+
+        $name = cleanName(basename($upload['name']));
+        if ($name === '' || $name[0] === '.' || in_array($name, $known, true) || file_exists("$dir/$name")) {
+            throw new UnexpectedValueException("Invalid or duplicated file name '$name'.");
+        }
+        if (!move_uploaded_file($upload['tmp_name'], "$dir/$name")) {
+            throw new UnexpectedValueException("Could not store '$name'.");
+        }
+
+        chmod("$dir/$name", 0640);
+        $added[] = ['name' => $name, 'size' => filesize("$dir/$name"), 'sha256' => hash_file('sha256', "$dir/$name")];
+        $known[] = $name;
+    }
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(
+        ['_id' => $dataset['_id']],
+        ['$push' => ['files' => ['$each' => $added]], '$set' => ['updatedAt' => new UTCDateTime()]]
+    );
+    ehdsAudit('dataset.files_uploaded', ['datasetId' => $dataset['_id'], 'files' => array_column($added, 'name')]);
+
+    return ehdsGetDataset($dataset['_id']);
+}
+
+function ehdsNormaliseUploads($filesEntry): array
+{
+    if (!is_array($filesEntry) || !isset($filesEntry['name'])) {
+        return [];
+    }
+
+    $out = [];
+    $names = (array) $filesEntry['name'];
+    foreach ($names as $i => $name) {
+        if (($filesEntry['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
+        $out[] = [
+            'name' => (string) $name,
+            'tmp_name' => $filesEntry['tmp_name'][$i],
+            'error' => $filesEntry['error'][$i],
+            'size' => (int) $filesEntry['size'][$i],
+        ];
+    }
+
+    return $out;
+}
+
+/**
+ * HDAB decision on a staged dataset: approve (moved out of staging, made read-only) or reject.
+ */
+function ehdsDecideDataset(string $id, string $decision, string $note, string $preparation = ''): void
+{
+    ehdsRequire(Permission::DecideDataset);
+
+    $dataset = ehdsGetDataset($id);
+    if (!$dataset || $dataset['state'] !== 'staged') {
+        throw new UnexpectedValueException("Dataset not found or not awaiting a decision.");
+    }
+
+    $set = ['decidedBy' => $_SESSION['userId'], 'decidedAt' => new UTCDateTime(), 'decisionNote' => $note];
+    if ($decision === 'approve') {
+        if (trim($preparation) === '' || empty($dataset['files'])) {
+            throw new UnexpectedValueException("Approval needs at least one file and a statement of how the data was prepared (pseudonymised/anonymised).");
+        }
+
+        ehdsEnsureDir(ehdsDatasetsRoot());
+        $from = ehdsStagingRoot() . '/' . $id;
+        $to = ehdsDatasetsRoot() . '/' . $id;
+        if (!is_dir($from) || file_exists($to) || !rename($from, $to)) {
+            throw new UnexpectedValueException("Could not move the dataset out of staging.");
+        }
+        foreach ($dataset['files'] as $file) {
+            chmod("$to/{$file['name']}", 0444);
+        }
+        chmod($to, 0555);
+
+        $set['state'] = 'available';
+        $set['preparation'] = trim($preparation);
+    } elseif ($decision === 'reject') {
+        if (trim($note) === '') {
+            throw new UnexpectedValueException("A justification is required to reject a dataset.");
+        }
+        $set['state'] = 'rejected';
+    } else {
+        throw new UnexpectedValueException("Unknown decision.");
+    }
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => $set]);
+    ehdsAudit('dataset.' . $decision, ['datasetId' => $id, 'note' => $note]);
+}
+
+function ehdsWithdrawDataset(string $id): void
+{
+    $dataset = ehdsGetDataset($id);
+    if (!$dataset) {
+        throw new UnexpectedValueException("Dataset not found.");
+    }
+    if (!ehdsCan(Permission::DecideDataset) && $dataset['holderUserId'] !== ($_SESSION['userId'] ?? null)) {
+        throw new UnexpectedValueException("Only the holder or the HDAB can withdraw a dataset.");
+    }
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => ['state' => 'withdrawn', 'withdrawnAt' => new UTCDateTime()]]);
+    ehdsAudit('dataset.withdrawn', ['datasetId' => $id]);
+}
+
+
+/////////////////////////////////
+/////// Permits (researcher / HDAB)
+/////////////////////////////////
+
+function ehdsGetPermit(string $id): ?array
+{
+    return $GLOBALS['ehdsPermitsCol']->findOne(['_id' => $id]);
+}
+
+function ehdsListPermits(array $filter = []): array
+{
+    return iterator_to_array($GLOBALS['ehdsPermitsCol']->find($filter, ['sort' => ['createdAt' => -1]]), false);
+}
+
+function ehdsPermitIsActive(array $permit): bool
+{
+    if (($permit['status'] ?? '') !== 'approved') {
+        return false;
+    }
+
+    $now = time();
+    $from = isset($permit['validFrom']) ? $permit['validFrom']->toDateTime()->getTimestamp() : PHP_INT_MAX;
+    $to = isset($permit['validTo']) ? $permit['validTo']->toDateTime()->getTimestamp() : 0;
+
+    return $from <= $now && $now <= $to;
+}
+
+function ehdsActivePermit(string $projectCode, string $ownerInternalId): ?array
+{
+    $permits = $GLOBALS['ehdsPermitsCol']->find(['projectCode' => $projectCode, 'ownerInternalId' => $ownerInternalId, 'status' => 'approved']);
+    foreach ($permits as $permit) {
+        if (ehdsPermitIsActive($permit)) {
+            return $permit;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * A project is EHDS-controlled once a permit for it was approved (and stays so after expiry or revocation).
+ */
+function ehdsIsControlledProject(?string $projectCode, ?string $ownerInternalId): bool
+{
+    if (!$projectCode || !$ownerInternalId) {
+        return false;
+    }
+
+    return $GLOBALS['ehdsPermitsCol']->countDocuments([
+        'projectCode' => $projectCode,
+        'ownerInternalId' => $ownerInternalId,
+        'status' => ['$in' => ['approved', 'expired', 'revoked']],
+    ]) > 0;
+}
+
+function ehdsRequestPermit(array $input): string
+{
+    ehdsRequire(Permission::RequestPermit);
+
+    $projects = getProjects_byOwner();
+    $project = $projects[$input['project_id'] ?? ''] ?? null;
+    if (!$project) {
+        throw new UnexpectedValueException("Select one of your projects.");
+    }
+    $projectCode = basename($project['path']);
+
+    $datasetIds = array_values(array_unique(array_filter((array) ($input['dataset_ids'] ?? []), 'is_string')));
+    if (!$datasetIds) {
+        throw new UnexpectedValueException("Select at least one dataset.");
+    }
+    foreach ($datasetIds as $datasetId) {
+        $dataset = ehdsGetDataset($datasetId);
+        if (!$dataset || $dataset['state'] !== 'available') {
+            throw new UnexpectedValueException("Dataset $datasetId is not available.");
+        }
+    }
+
+    $purpose = sanitizeString($input['purpose'] ?? '');
+    if ($purpose === '') {
+        throw new UnexpectedValueException("A detailed purpose is required (Art. 68(10)(b)).");
+    }
+
+    $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
+        'projectCode' => $projectCode,
+        'ownerInternalId' => $_SESSION['internalUserId'],
+        'status' => ['$in' => ['requested', 'approved']],
+    ]);
+    if ($open > 0) {
+        throw new UnexpectedValueException("This project already has a pending or active permit.");
+    }
+
+    $team = [$_SESSION['userId']];
+    foreach (preg_split('/[\s,;]+/', (string) ($input['team'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) as $email) {
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) && !in_array($email, $team, true)) {
+            $team[] = $email;
+        }
+    }
+
+    $permit = [
+        '_id' => ehdsNewId('PERMIT'),
+        'projectId' => $input['project_id'],
+        'projectCode' => $projectCode,
+        'projectName' => $project['name'] ?? $projectCode,
+        'ownerInternalId' => $_SESSION['internalUserId'],
+        'principalInvestigator' => $_SESSION['userId'],
+        'authorisedUsers' => $team,
+        'datasetIds' => $datasetIds,
+        'purpose' => $purpose,
+        'requestedUntil' => sanitizeString($input['requested_until'] ?? ''),
+        'status' => 'requested',
+        'allowedTools' => [],
+        'createdAt' => new UTCDateTime(),
+    ];
+    $GLOBALS['ehdsPermitsCol']->insertOne($permit);
+    ehdsAudit('permit.requested', ['permitId' => $permit['_id'], 'projectCode' => $projectCode, 'datasetIds' => $datasetIds]);
+
+    return $permit['_id'];
+}
+
+function ehdsDecidePermit(string $id, string $decision, array $input): void
+{
+    ehdsRequire(Permission::DecidePermit);
+
+    $permit = ehdsGetPermit($id);
+    if (!$permit || $permit['status'] !== 'requested') {
+        throw new UnexpectedValueException("Permit not found or not awaiting a decision.");
+    }
+
+    $set = ['decidedBy' => $_SESSION['userId'], 'decidedAt' => new UTCDateTime(), 'justification' => sanitizeString($input['justification'] ?? '')];
+
+    if ($decision === 'approve') {
+        $now = new DateTimeImmutable();
+        $max = $now->modify('+' . EHDS_MAX_PERMIT_YEARS . ' years');
+        $validTo = !empty($input['valid_to']) ? DateTimeImmutable::createFromFormat('!Y-m-d', (string) $input['valid_to']) : $now->modify('+1 year');
+        if (!$validTo || $validTo <= $now || $validTo > $max) {
+            throw new UnexpectedValueException("The end date must be in the future and at most " . EHDS_MAX_PERMIT_YEARS . " years ahead (Art. 68(12)).");
+        }
+
+        $tools = array_values(array_filter(array_map('trim', preg_split('/[\s,;]+/', (string) ($input['allowed_tools'] ?? ''), -1, PREG_SPLIT_NO_EMPTY))));
+        $set += [
+            'status' => 'approved',
+            'validFrom' => new UTCDateTime(),
+            'validTo' => new UTCDateTime($validTo->getTimestamp() * 1000),
+            'allowedTools' => $tools,
+            'conditions' => sanitizeString($input['conditions'] ?? ''),
+        ];
+    } elseif ($decision === 'reject') {
+        if ($set['justification'] === '') {
+            throw new UnexpectedValueException("A justification is required to refuse a permit (Art. 68(9)).");
+        }
+        $set['status'] = 'rejected';
+    } else {
+        throw new UnexpectedValueException("Unknown decision.");
+    }
+
+    $GLOBALS['ehdsPermitsCol']->updateOne(['_id' => $id], ['$set' => $set]);
+    ehdsAudit('permit.' . $decision, ['permitId' => $id, 'projectCode' => $permit['projectCode'], 'validTo' => $input['valid_to'] ?? null]);
+}
+
+function ehdsRevokePermit(string $id, string $reason): void
+{
+    ehdsRequire(Permission::DecidePermit);
+
+    $permit = ehdsGetPermit($id);
+    if (!$permit || $permit['status'] !== 'approved') {
+        throw new UnexpectedValueException("Only approved permits can be revoked.");
+    }
+    if (trim($reason) === '') {
+        throw new UnexpectedValueException("A reason is required.");
+    }
+
+    $GLOBALS['ehdsPermitsCol']->updateOne(['_id' => $id], ['$set' => ['status' => 'revoked', 'revokedAt' => new UTCDateTime(), 'revokedBy' => $_SESSION['userId'], 'revokeReason' => $reason]]);
+    ehdsTeardownPermit($permit, 'revoked');
+    ehdsAudit('permit.revoked', ['permitId' => $id, 'reason' => $reason]);
+}
+
+/**
+ * Remove the dataset links from the researcher's project and void pending releases.
+ */
+function ehdsTeardownPermit(array $permit, string $why): int
+{
+    $removed = 0;
+    $ids = array_column(iterator_to_array($GLOBALS['filesMetaCol']->find(['ehds_permit' => $permit['_id']], ['projection' => ['_id' => 1]]), false), '_id');
+    foreach ($ids as $fileId) {
+        $file = $GLOBALS['filesCol']->findOne(['_id' => $fileId]);
+        if ($file) {
+            $path = ehdsUserDataRoot() . '/' . $file['path'];
+            if (is_file($path) || is_link($path)) {
+                @unlink($path);
+            }
+            try {
+                deleteGSFileBNS($fileId, 1);
+            } catch (\Throwable $e) {
+                // registry entry already gone
+            }
+        }
+        $removed++;
+    }
+
+    $GLOBALS['ehdsOutputsCol']->updateMany(
+        ['permitId' => $permit['_id'], 'status' => ['$in' => ['pending', 'approved']]],
+        ['$set' => ['status' => 'void', 'voidReason' => $why]]
+    );
+
+    return $removed;
+}
+
+/**
+ * Cron entry point (scripts/ehds_expire.php): expire permits past their end date.
+ */
+function ehdsExpirePermits(): int
+{
+    $count = 0;
+    $due = $GLOBALS['ehdsPermitsCol']->find(['status' => 'approved', 'validTo' => ['$lt' => new UTCDateTime()]]);
+    foreach ($due as $permit) {
+        $GLOBALS['ehdsPermitsCol']->updateOne(['_id' => $permit['_id']], ['$set' => ['status' => 'expired', 'expiredAt' => new UTCDateTime()]]);
+        $removed = ehdsTeardownPermit($permit, 'expired');
+        ehdsAudit('permit.expired', ['permitId' => $permit['_id'], 'linksRemoved' => $removed]);
+        $count++;
+    }
+
+    return $count;
+}
+
+/**
+ * Researcher side: make the datasets of an approved permit visible in the project as read-only
+ * hard links (no copy, revocable). Safe to call repeatedly.
+ */
+function ehdsAttachPermit(string $permitId): int
+{
+    ehdsRequire(Permission::RequestPermit);
+
+    $permit = ehdsGetPermit($permitId);
+    if (!$permit || $permit['ownerInternalId'] !== $_SESSION['internalUserId'] || !in_array($_SESSION['userId'], $permit['authorisedUsers'], true)) {
+        throw new UnexpectedValueException("Permit not found.");
+    }
+    if (!ehdsPermitIsActive($permit)) {
+        throw new UnexpectedValueException("This permit is not active.");
+    }
+
+    $internalId = $_SESSION['internalUserId'];
+    $code = $permit['projectCode'];
+    $projectRel = "$internalId/$code";
+    if (is_null(getGSFileId_fromPath($projectRel)) || !is_dir(ehdsUserDataRoot() . "/$projectRel")) {
+        throw new UnexpectedValueException("The project of this permit no longer exists.");
+    }
+
+    $rootRel = "$projectRel/ehds";
+    ehdsEnsureWorkspaceDir($code, $rootRel);
+
+    $linked = 0;
+    foreach ($permit['datasetIds'] as $datasetId) {
+        $dataset = ehdsGetDataset($datasetId);
+        if (!$dataset || $dataset['state'] !== 'available') {
+            ehdsFlash('warning', "Dataset $datasetId is no longer available and was skipped.");
+            continue;
+        }
+
+        $dirRel = "$rootRel/$datasetId";
+        ehdsEnsureWorkspaceDir($code, $dirRel);
+
+        foreach ($dataset['files'] as $file) {
+            $src = ehdsDatasetsRoot() . "/$datasetId/{$file['name']}";
+            $dstRel = "$dirRel/{$file['name']}";
+            $dst = ehdsUserDataRoot() . "/$dstRel";
+            if (!is_file($src)) {
+                throw new UnexpectedValueException("Dataset file {$file['name']} is missing on the server.");
+            }
+            if (!file_exists($dst) && !@link($src, $dst)) {
+                throw new UnexpectedValueException("Cannot link dataset files into the project (data and workspace must share one filesystem).");
+            }
+
+            uploadGSFileBNS(
+                $code,
+                $dstRel,
+                $dst,
+                [
+                    'owner' => $internalId,
+                    'size' => filesize($dst),
+                    'mtime' => new UTCDateTime(filemtime($dst) * 1000),
+                    'expiration' => $permit['validTo'],
+                ],
+                [
+                    'ehds_dataset' => $datasetId,
+                    'ehds_permit' => $permitId,
+                    'data_type' => $dataset['dataType'] ?? '',
+                    'format' => $dataset['format'] ?? '',
+                    'description' => $dataset['title'],
+                    'validated' => true,
+                    'visible' => true,
+                ]
+            );
+            $linked++;
+        }
+    }
+
+    $GLOBALS['ehdsPermitsCol']->updateOne(['_id' => $permitId], ['$set' => ['attachedAt' => new UTCDateTime()]]);
+    ehdsAudit('permit.attached', ['permitId' => $permitId, 'files' => $linked]);
+
+    return $linked;
+}
+
+function ehdsEnsureWorkspaceDir(string $projectCode, string $rel): void
+{
+    $abs = ehdsUserDataRoot() . "/$rel";
+    if (!is_dir($abs) && !mkdir($abs, 0775, true) && !is_dir($abs)) {
+        throw new UnexpectedValueException("Cannot create $rel");
+    }
+    createGSDirBNS($projectCode, $rel, 1);
+}
+
+
+/////////////////////////////////
+/////// Output release (researcher / HDAB)
+/////////////////////////////////
+
+function ehdsGetRelease(string $id): ?array
+{
+    return $GLOBALS['ehdsOutputsCol']->findOne(['_id' => $id]);
+}
+
+function ehdsListReleases(array $filter = []): array
+{
+    return iterator_to_array($GLOBALS['ehdsOutputsCol']->find($filter, ['sort' => ['createdAt' => -1]]), false);
+}
+
+function ehdsRequestRelease(array $fileIds, string $justification): string
+{
+    ehdsRequire(Permission::RequestRelease);
+
+    $fileIds = array_values(array_unique(array_filter($fileIds, 'is_string')));
+    if (!$fileIds) {
+        throw new UnexpectedValueException("Select at least one file.");
+    }
+    if (trim($justification) === '') {
+        throw new UnexpectedValueException("Describe the results and why they contain no personal data.");
+    }
+
+    $entries = [];
+    $projectCode = null;
+    foreach ($fileIds as $fileId) {
+        $file = getGSFile_fromId($fileId);
+        if (!$file || ($file['type'] ?? 'file') !== 'file' || !ehdsFileControlled($file) || ehdsIsDatasetFile($file)) {
+            throw new UnexpectedValueException("File $fileId cannot be released.");
+        }
+        if ($projectCode !== null && $projectCode !== $file['project']) {
+            throw new UnexpectedValueException("Files of one request must belong to the same project.");
+        }
+        $projectCode = $file['project'];
+
+        $abs = ehdsUserDataRoot() . '/' . $file['path'];
+        if (!is_file($abs)) {
+            throw new UnexpectedValueException("File " . basename($file['path']) . " not found on disk.");
+        }
+        clearstatcache(true, $abs);
+        $entries[] = [
+            'fileId' => $fileId,
+            'path' => $file['path'],
+            'name' => basename($file['path']),
+            'size' => filesize($abs),
+            'mtime' => filemtime($abs),
+            'sha256' => hash_file('sha256', $abs),
+        ];
+    }
+
+    $permit = ehdsActivePermit($projectCode, $_SESSION['internalUserId']);
+    if (!$permit || !in_array($_SESSION['userId'], $permit['authorisedUsers'], true)) {
+        throw new UnexpectedValueException("No active permit for this project.");
+    }
+
+    $request = [
+        '_id' => ehdsNewId('OUT'),
+        'permitId' => $permit['_id'],
+        'projectCode' => $projectCode,
+        'ownerInternalId' => $_SESSION['internalUserId'],
+        'requestedBy' => $_SESSION['userId'],
+        'justification' => trim($justification),
+        'files' => $entries,
+        'status' => 'pending',
+        'createdAt' => new UTCDateTime(),
+    ];
+    $GLOBALS['ehdsOutputsCol']->insertOne($request);
+    ehdsAudit('release.requested', ['requestId' => $request['_id'], 'files' => array_column($entries, 'name')]);
+
+    return $request['_id'];
+}
+
+function ehdsDecideRelease(string $id, string $decision, string $comment, bool $confirmNonPersonal): void
+{
+    ehdsRequire(Permission::ReviewOutput);
+
+    $request = ehdsGetRelease($id);
+    if (!$request || $request['status'] !== 'pending') {
+        throw new UnexpectedValueException("Request not found or already decided.");
+    }
+
+    $set = ['reviewedBy' => $_SESSION['userId'], 'reviewedAt' => new UTCDateTime(), 'reviewComment' => $comment];
+    if ($decision === 'approve') {
+        if (!$confirmNonPersonal) {
+            throw new UnexpectedValueException("Confirm that the files contain only non-personal data (Art. 73(2)).");
+        }
+        foreach ($request['files'] as $entry) {
+            $abs = ehdsUserDataRoot() . '/' . $entry['path'];
+            clearstatcache(true, $abs);
+            if (!is_file($abs) || filesize($abs) !== $entry['size'] || filemtime($abs) !== $entry['mtime']) {
+                throw new UnexpectedValueException("{$entry['name']} changed after the request. Ask the researcher to submit a new one.");
+            }
+        }
+
+        $days = (int) ($GLOBALS['EHDS_RELEASE_DAYS'] ?? EHDS_DEFAULT_RELEASE_DAYS);
+        $set['status'] = 'approved';
+        $set['releasedUntil'] = new UTCDateTime((time() + $days * 86400) * 1000);
+    } elseif ($decision === 'reject') {
+        if (trim($comment) === '') {
+            throw new UnexpectedValueException("A justification is required to reject a release.");
+        }
+        $set['status'] = 'rejected';
+    } else {
+        throw new UnexpectedValueException("Unknown decision.");
+    }
+
+    $GLOBALS['ehdsOutputsCol']->updateOne(['_id' => $id], ['$set' => $set]);
+    ehdsAudit('release.' . $decision, ['requestId' => $id, 'comment' => $comment]);
+}
+
+/**
+ * HDAB reviewer reads a requested file. Path comes from the stored request, never from user input.
+ */
+function ehdsStreamForReview(string $requestId, string $fileId): void
+{
+    ehdsRequire(Permission::ReviewOutput);
+
+    $request = ehdsGetRelease($requestId);
+    $entry = null;
+    foreach (($request['files'] ?? []) as $candidate) {
+        if ($candidate['fileId'] === $fileId) {
+            $entry = $candidate;
+        }
+    }
+    if (!$entry) {
+        throw new UnexpectedValueException("File not part of this request.");
+    }
+
+    $abs = realpath(ehdsUserDataRoot() . '/' . $entry['path']);
+    $root = realpath(ehdsUserDataRoot());
+    if (!$abs || !$root || strpos($abs, $root . DIRECTORY_SEPARATOR) !== 0 || !is_file($abs)) {
+        throw new UnexpectedValueException("File not available.");
+    }
+
+    ehdsAudit('release.review_read', ['requestId' => $requestId, 'file' => $entry['name']]);
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/octet-stream');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $entry['name']) . '"');
+    header('Content-Length: ' . filesize($abs));
+    readfile($abs);
+    exit(0);
+}
+
+
+/////////////////////////////////
+/////// Egress / launch / move gates
+/////////////////////////////////
+
+function ehdsIsDatasetFile(array $file): bool
+{
+    return !empty($file['ehds_dataset']);
+}
+
+function ehdsFileControlled(array $file): bool
+{
+    return ehdsIsDatasetFile($file) || ehdsIsControlledProject($file['project'] ?? null, $file['owner'] ?? null);
+}
+
+function ehdsProjectCodeFromPath(string $path): ?string
+{
+    return preg_match('#(?:^|/)(__PROJ[^/]+)(?:/|$)#', $path, $m) ? $m[1] : null;
+}
+
+/**
+ * Blocks any transfer of a controlled file to the researcher unless the HDAB released it
+ * and it is unchanged since. Non-controlled files are not affected.
+ */
+function ehdsAssertCanEgress(array $file, string $action = 'download'): void
+{
+    if (!ehdsFileControlled($file)) {
+        return;
+    }
+
+    $deny = function (string $why) use ($file, $action) {
+        ehdsAudit('egress.denied', ['fileId' => $file['_id'] ?? null, 'action' => $action, 'why' => $why]);
+        throw new UnexpectedValueException("Not allowed: $why");
+    };
+
+    if (($file['type'] ?? 'file') !== 'file') {
+        $deny("directories in a permit-bound project cannot be downloaded; request release of individual files.");
+    }
+    if (ehdsIsDatasetFile($file)) {
+        $deny("source datasets cannot leave the secure processing environment.");
+    }
+
+    $permit = ehdsActivePermit($file['project'], $file['owner']);
+    if (!$permit) {
+        $deny("the data permit of this project is not active.");
+    }
+
+    $abs = ehdsUserDataRoot() . '/' . $file['path'];
+    clearstatcache(true, $abs);
+    if (!is_file($abs)) {
+        $deny("file not found.");
+    }
+
+    $release = $GLOBALS['ehdsOutputsCol']->findOne([
+        'permitId' => $permit['_id'],
+        'status' => 'approved',
+        'releasedUntil' => ['$gt' => new UTCDateTime()],
+        'files' => ['$elemMatch' => ['fileId' => $file['_id'], 'size' => filesize($abs), 'mtime' => filemtime($abs)]],
+    ]);
+    if (!$release) {
+        $deny("this file needs HDAB authorisation. Request a release first.");
+    }
+
+    ehdsAudit('egress.allowed', ['fileId' => $file['_id'], 'action' => $action, 'requestId' => $release['_id']]);
+}
+
+/**
+ * Viewing file content in the browser is a transfer as well.
+ */
+function ehdsAssertCanView(array $file): void
+{
+    if (!ehdsFileControlled($file)) {
+        return;
+    }
+    if (ehdsInlineViewAllowed() && !ehdsIsDatasetFile($file) && ($file['type'] ?? 'file') === 'file') {
+        return;
+    }
+
+    ehdsAssertCanEgress($file, 'view');
+}
+
+/**
+ * Same check for a request that addresses a file by path instead of id.
+ */
+function ehdsAssertCanReadPath(string $realPath): void
+{
+    $rel = ltrim(substr($realPath, strlen(ehdsUserDataRoot())), '/');
+    $file = $GLOBALS['filesCol']->findOne(['path' => $rel, 'owner' => $_SESSION['internalUserId']]);
+    if ($file) {
+        ehdsAssertCanView($file);
+        return;
+    }
+
+    $code = ehdsProjectCodeFromPath($rel);
+    if ($code && ehdsIsControlledProject($code, $_SESSION['internalUserId']) && !ehdsInlineViewAllowed()) {
+        ehdsAudit('egress.denied', ['path' => $rel, 'action' => 'view', 'why' => 'unregistered file in controlled project']);
+        throw new UnexpectedValueException("Not allowed: files of a permit-bound project can only be released through the HDAB.");
+    }
+}
+
+/**
+ * Files of a controlled project cannot be moved to another project, source datasets cannot be moved at all.
+ */
+function ehdsAssertCanMove(array $file, string $targetDir): void
+{
+    if (!ehdsFileControlled($file)) {
+        return;
+    }
+    if (ehdsIsDatasetFile($file)) {
+        throw new UnexpectedValueException("Source dataset files cannot be moved.");
+    }
+    if (ehdsProjectCodeFromPath($targetDir) !== ($file['project'] ?? null)) {
+        ehdsAudit('move.denied', ['fileId' => $file['_id'] ?? null, 'target' => $targetDir]);
+        throw new UnexpectedValueException("Files of a permit-bound project cannot leave that project.");
+    }
+}
+
+/**
+ * Jobs that touch EHDS data run only in their own permit-bound project, with an active permit,
+ * for a named user and an allowed tool. Interactive tools must be listed explicitly.
+ */
+function ehdsAssertCanLaunch(array $tool, array $inputFiles, string $project): void
+{
+    $owner = $_SESSION['internalUserId'];
+    $controlledInputs = array_filter($inputFiles, 'ehdsFileControlled');
+    if (!$controlledInputs && !ehdsIsControlledProject($project, $owner)) {
+        return;
+    }
+
+    foreach ($controlledInputs as $file) {
+        if (($file['project'] ?? null) !== $project) {
+            throw new UnexpectedValueException("Jobs using EHDS data must run in the project of their permit.");
+        }
+    }
+
+    $permit = ehdsActivePermit($project, $owner);
+    if (!$permit) {
+        throw new UnexpectedValueException("The data permit of this project is not active.");
+    }
+    if (!in_array($_SESSION['userId'], $permit['authorisedUsers'], true)) {
+        throw new UnexpectedValueException("You are not an authorised user of this permit.");
+    }
+
+    $toolId = $tool['_id'] ?? '';
+    $allowed = (array) ($permit['allowedTools'] ?? []);
+    $interactive = !empty($tool['infrastructure']['interactive']);
+    if (($interactive && !in_array($toolId, $allowed, true)) || (!$interactive && $allowed && !in_array($toolId, $allowed, true))) {
+        ehdsAudit('job.denied', ['tool' => $toolId, 'project' => $project]);
+        throw new UnexpectedValueException("Tool '$toolId' is not allowed by the data permit of this project.");
+    }
+
+    ehdsAudit('job.launch', ['tool' => $toolId, 'project' => $project, 'permitId' => $permit['_id']]);
+}
+
+
+/**
+ * File of the logged-in user by id (merged with its metadata), or an error.
+ */
+function ehdsRequireFile($fileId): array
+{
+    $file = is_string($fileId) ? getGSFile_fromId($fileId) : null;
+    if (!$file) {
+        throw new UnexpectedValueException("File not found.");
+    }
+
+    return $file;
+}

@@ -3,14 +3,52 @@
         "_id": "admin",
         "name": "admin",
         "permissions": [
-            "DeleteFile", "DownloadFile", "EditFile", "MoveFile", "ReadFile"
+            "DeleteFile",
+            "DownloadFile",
+            "EditFile",
+            "MoveFile",
+            "ReadFile"
         ]
     },
     {
         "_id": "user",
         "name": "user",
         "permissions": [
-            "DeleteFile", "DownloadFile", "EditFile", "MoveFile", "ReadFile"
+            "DeleteFile",
+            "DownloadFile",
+            "EditFile",
+            "MoveFile",
+            "ReadFile"
+        ]
+    },
+    {
+        "_id": "ehds-data-holder",
+        "name": "ehds-data-holder",
+        "permissions": [
+            "ReadFile",
+            "UploadDataset"
+        ]
+    },
+    {
+        "_id": "ehds-hdab",
+        "name": "ehds-hdab",
+        "permissions": [
+            "ReadFile",
+            "DecideDataset",
+            "DecidePermit",
+            "ReviewOutput"
+        ]
+    },
+    {
+        "_id": "ehds-data-user",
+        "name": "ehds-data-user",
+        "permissions": [
+            "DeleteFile",
+            "EditFile",
+            "MoveFile",
+            "ReadFile",
+            "RequestPermit",
+            "RequestRelease"
         ]
     }
 ]

@@ -104,6 +104,33 @@
         "clientRole": false,
         "containerId": "e141c277-b6e5-46e3-ad03-9a7284157caf",
         "attributes": {}
+      },
+      {
+        "id": "9dc00aef-fc36-4b15-a35f-0bcb6ff316b8",
+        "name": "ehds-data-holder",
+        "description": "EHDS health data holder",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "e141c277-b6e5-46e3-ad03-9a7284157caf",
+        "attributes": {}
+      },
+      {
+        "id": "7083dda1-2806-40ba-8441-bd1f43f629b0",
+        "name": "ehds-hdab",
+        "description": "EHDS health data access body officer",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "e141c277-b6e5-46e3-ad03-9a7284157caf",
+        "attributes": {}
+      },
+      {
+        "id": "8d677567-4ec4-49a5-96e4-562ad81a0938",
+        "name": "ehds-data-user",
+        "description": "EHDS health data user (researcher)",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "e141c277-b6e5-46e3-ad03-9a7284157caf",
+        "attributes": {}
       }
     ],
     "client": {

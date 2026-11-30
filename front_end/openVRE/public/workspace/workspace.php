@@ -52,6 +52,7 @@ if (isset($_REQUEST['op'])) {
 					$_SESSION['errorData']['Error'][] = "File " . $_REQUEST['fn'] . " not found in disk anymore or empty <a href=\"javascript:location.reload();\">[ OK ]</a>";
 					break;
 				}
+				ehdsAssertCanEgress(ehdsRequireFile($_REQUEST['fn']), 'download');
 				downloadFile($rfn);
 				exit(0);
 			} else {
@@ -69,6 +70,7 @@ if (isset($_REQUEST['op'])) {
 
 				foreach ($_GET['fn'] as $v) {
 					if ($v !== 'undefined') {
+						ehdsAssertCanEgress(ehdsRequireFile($v), 'download');
 						$filePath2 = getAttr_fromGSFileId($v, 'path');
 						$relpath = implode("/", array_slice(explode('/', $filePath2), 0, -1));
 						$filnam = end(explode('/', $filePath2));
@@ -102,6 +104,7 @@ if (isset($_REQUEST['op'])) {
 					$_SESSION['errorData']['Error'][] = "Cannot tar " . $_REQUEST['fn'] . " File is not a directory";
 					break;
 				}
+				ehdsAssertCanEgress(ehdsRequireFile($_REQUEST['fn']), 'download');
 				if (trim($rfn, "/") == trim($GLOBALS['userDataDir'], "/")) {
 					$_SESSION['errorData']['Error'][] = "Cannot tar " . $_REQUEST['fn'] . " . Make sure your user session is active.";
 					break;
@@ -130,6 +133,7 @@ if (isset($_REQUEST['op'])) {
 
 		case 'openPlainFileEdit':
 			if (hasPermissions($_SESSION['userId'], Permission::EditFile)) {
+				ehdsAssertCanView(ehdsRequireFile($_REQUEST['fn']));
 				$text = file_get_contents($rfn);
 ?>
 				<form action="" method="post">
@@ -163,6 +167,12 @@ if (isset($_REQUEST['op'])) {
 					$_SESSION['errorData']['error'][] = "'" . basename($rfn) . "' does not exist anymore or is empty. <a href=\"javascript:deleteMesg('" . urlencode($_REQUEST['fn']) . "')\">[ Delete ]</a> <a href=\"workspace/workspace.php\">[ OK ]</a>";
 					break;
 				}
+				$fileFull = getGSFile_fromId($_REQUEST['fn']);
+				if ($fileFull) {
+					ehdsAssertCanView($fileFull);
+				} else {
+					ehdsAssertCanReadPath(realpath($rfn) ?: $rfn);
+				}
 				header('Content-Type: ' . $contentType);
 				header("Accept-Ranges: bytes");
 				header("Access-Control-Allow-Methods:GET, HEAD, DNT");
@@ -187,6 +197,16 @@ if (isset($_REQUEST['op'])) {
 				$rfn = (preg_match('/^\//', $_REQUEST['fnPath'])
 					? $_REQUEST['fnPath']
 					: $GLOBALS['userDataDir'] . "/" . $_REQUEST['fnPath']);
+
+				// only files below the user's own data directory can be read
+				$realRfn = realpath($rfn);
+				$userRoot = realpath($GLOBALS['userDataDir'] . "/" . $_SESSION['internalUserId']);
+				if ($realRfn === false || $userRoot === false || strpos($realRfn, $userRoot . DIRECTORY_SEPARATOR) !== 0) {
+					getWorkspaceLogger()->error("User " . $_SESSION['internalUserId'] . " tried to read a path outside the own data directory: " . $_REQUEST['fnPath']);
+					throw new UnexpectedValueException("File not found.");
+				}
+				$rfn = $realRfn;
+				ehdsAssertCanReadPath($rfn);
 
 				$fileInfo = pathinfo($rfn);
 				$contentType = "text/plain";
@@ -479,6 +499,7 @@ if (isset($_REQUEST['op'])) {
 					break;
 				}
 				$rfn_target = $GLOBALS['userDataDir'] . "/" . $_REQUEST['target'];
+				ehdsAssertCanMove(ehdsRequireFile($_REQUEST['fn']), $_REQUEST['target']);
 
 				// Move file in mongo
 				moveGSDirBNS($filePath, $_REQUEST['target']);

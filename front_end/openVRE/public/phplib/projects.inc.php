@@ -2141,6 +2141,8 @@ function moveFiles($fns, $target_fn)
 			throw new NotFoundException("Cannot move file with id '$fn'. Entry not found");
 		}
 
+		ehdsAssertCanMove($file, $target_dir);
+
 		$file_fn  = $file['path'];
 		$file_rfn = $GLOBALS['userDataDir'] . "/$file_fn";
 		if (!file_exists($file_rfn)) {

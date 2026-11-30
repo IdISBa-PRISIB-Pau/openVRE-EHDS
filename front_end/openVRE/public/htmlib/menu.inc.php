@@ -28,6 +28,14 @@ switch (pathinfo($_SERVER['PHP_SELF'])['filename']) {
 	case 'newProject':
 		$currentSection = 'uw';
 		break;
+	case 'holder':
+	case 'researcher':
+	case 'hdab':
+		if (basename(dirname($_SERVER['PHP_SELF'])) == 'ehds') {
+			$currentSection = 'eh';
+			$currentSubSection = pathinfo($_SERVER['PHP_SELF'])['filename'];
+		}
+		break;
 	case 'editFile':
 		$currentSection = 'dt';
 		break;
@@ -226,6 +234,37 @@ $datasets = [];
 						<?php endif; ?>
 					</ul>
 				</li>
+
+				<?php
+				$ehdsLinks = [];
+				if (ehdsCan(OpenVRE\Permission::UploadDataset)) {
+					$ehdsLinks['holder'] = 'Data holder';
+				}
+				if (ehdsCan(OpenVRE\Permission::RequestPermit)) {
+					$ehdsLinks['researcher'] = 'Permits & results';
+				}
+				if (ehdsCan(OpenVRE\Permission::DecideDataset) || ehdsCan(OpenVRE\Permission::DecidePermit) || ehdsCan(OpenVRE\Permission::ReviewOutput)) {
+					$ehdsLinks['hdab'] = 'Health data access body';
+				}
+				?>
+				<?php if ($ehdsLinks): ?>
+					<li class="nav-item  <?php if ($currentSection == 'eh') { ?>active open<?php } ?>">
+						<a href="javascript:;" class="nav-link nav-toggle">
+							<i class="icon-lock"></i>
+							<span class="title">EHDS</span>
+							<span class="arrow <?php if ($currentSection == 'eh') { ?>open<?php } ?>"></span>
+						</a>
+						<ul class="sub-menu">
+							<?php foreach ($ehdsLinks as $page => $label): ?>
+								<li class="nav-item <?php if ($currentSubSection == $page) { ?>active open<?php } ?>">
+									<a href="ehds/<?php echo $page; ?>.php" class="nav-link">
+										<span class="title"><?php echo $label; ?></span>
+									</a>
+								</li>
+							<?php endforeach; ?>
+						</ul>
+					</li>
+				<?php endif; ?>
 
 				<li class="nav-item  <?php if ($currentSection == 'lt') { ?>active open<?php } ?>">
 					<a href="launch/" class="nav-link nav-toggle">

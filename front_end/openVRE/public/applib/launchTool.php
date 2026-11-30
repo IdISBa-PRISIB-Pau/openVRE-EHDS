@@ -82,6 +82,8 @@ foreach ($filesId as $fileId) {
 	}
 }
 
+ehdsAssertCanLaunch($tool, $files, (string) $_REQUEST['project']);
+
 $logger->debug("Input files with associated metadata: ", ['files' => $files]);
 
 if (!empty($_REQUEST['arguments'])) {

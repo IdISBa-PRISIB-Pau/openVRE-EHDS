@@ -20,9 +20,16 @@ function check_access(r)
     local user = r.user or ""
     r:err("check_tool_access: oidc_user=" .. user)
 
+    -- values end up in a shell command line: accept only plain characters
+    if not project_id:match("^[%w_%-%.]+$") or not tool_segment:match("^[%w_%-%.]+$") or not user:match("^[%w_%-%.@%+]*$") then
+        r:err("check_tool_access: rejected unsafe characters")
+        return apache2.HTTP_FORBIDDEN
+    end
+
     local handle = io.popen("curl -s -o /dev/null -w '%{http_code}' "
                   .. "'http://127.0.0.1/checkToolAccess.php"
                   .. "?project=" .. project_id
+                  .. "&segment=" .. tool_segment
                   .. "&user="    .. user .. "'")
     local status = handle:read("*a")
     handle:close()

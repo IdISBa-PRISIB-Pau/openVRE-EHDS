@@ -1,0 +1,185 @@
+<?php
+
+use OpenVRE\Permission;
+
+require __DIR__ . "/../../config/bootstrap.php";
+redirectOutside();
+
+$canDatasets = ehdsCan(Permission::DecideDataset);
+$canPermits = ehdsCan(Permission::DecidePermit);
+$canReview = ehdsCan(Permission::ReviewOutput);
+if (!$canDatasets && !$canPermits && !$canReview) {
+	redirect($GLOBALS['BASEURL'] . "workspace/");
+}
+
+ehdsExpirePermits();
+
+$ehdsTitle = "Health data access body";
+$staged = $canDatasets ? ehdsListDatasets(['state' => 'staged']) : [];
+$requested = $canPermits ? ehdsListPermits(['status' => 'requested']) : [];
+$active = $canPermits ? array_filter(ehdsListPermits(['status' => 'approved']), 'ehdsPermitIsActive') : [];
+$pending = $canReview ? ehdsListReleases(['status' => 'pending']) : [];
+$audit = iterator_to_array($GLOBALS['ehdsAuditCol']->find([], ['sort' => ['ts' => -1], 'limit' => 50]), false);
+$datasetTitles = [];
+foreach (ehdsListDatasets() as $d) {
+	$datasetTitles[$d['_id']] = $d['title'];
+}
+$csrf = ehdsH(ehdsCsrfToken());
+
+require __DIR__ . "/layout_top.inc.php";
+
+?>
+<div class="row">
+	<div class="col-md-12">
+
+		<?php if ($canDatasets): ?>
+			<div class="portlet light bordered">
+				<div class="portlet-title">
+					<div class="caption"><span class="caption-subject font-dark bold uppercase">Datasets from data holders</span></div>
+				</div>
+				<div class="portlet-body">
+					<?php foreach ($staged as $d): ?>
+						<div class="well">
+							<h4><?php echo ehdsH($d['title']); ?> <small><?php echo ehdsH($d['holderOrg']); ?> · <?php echo ehdsH($d['holderUserId']); ?></small></h4>
+							<p><?php echo ehdsH($d['description']); ?></p>
+							<table class="table table-condensed">
+								<tr><th>File</th><th>Size</th><th>SHA-256</th></tr>
+								<?php foreach ($d['files'] as $f): ?>
+									<tr><td><?php echo ehdsH($f['name']); ?></td><td><?php echo ehdsH(formatSize((int) $f['size'])); ?></td><td><code><?php echo ehdsH($f['sha256']); ?></code></td></tr>
+								<?php endforeach; ?>
+							</table>
+							<form action="applib/ehdsAction.php" method="post">
+								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
+								<input type="hidden" name="op" value="dataset_decide">
+								<input type="hidden" name="dataset_id" value="<?php echo ehdsH($d['_id']); ?>">
+								<div class="form-group"><label>How was the data prepared (pseudonymised / anonymised, Art. 57(1)(b))? Required to approve</label><textarea class="form-control" name="preparation" rows="2"></textarea></div>
+								<div class="form-group"><label>Note / justification (required to reject)</label><input type="text" class="form-control" name="note"></div>
+								<button class="btn green" type="submit" name="decision" value="approve">Approve and publish to catalogue</button>
+								<button class="btn red btn-outline" type="submit" name="decision" value="reject">Reject</button>
+							</form>
+						</div>
+					<?php endforeach; ?>
+					<?php if (!$staged): ?><p>No datasets awaiting review.</p><?php endif; ?>
+				</div>
+			</div>
+		<?php endif; ?>
+
+		<?php if ($canPermits): ?>
+			<div class="portlet light bordered">
+				<div class="portlet-title">
+					<div class="caption"><span class="caption-subject font-dark bold uppercase">Permit applications</span></div>
+				</div>
+				<div class="portlet-body">
+					<?php foreach ($requested as $p): ?>
+						<div class="well">
+							<h4><?php echo ehdsH($p['projectName']); ?> <small>PI: <?php echo ehdsH($p['principalInvestigator']); ?></small></h4>
+							<p><strong>Datasets:</strong> <?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></p>
+							<p><strong>Authorised persons:</strong> <?php echo ehdsH(implode(', ', (array) $p['authorisedUsers'])); ?></p>
+							<p><strong>Purpose:</strong> <?php echo ehdsH($p['purpose']); ?></p>
+							<?php if (!empty($p['requestedUntil'])): ?><p><strong>Requested end date:</strong> <?php echo ehdsH($p['requestedUntil']); ?></p><?php endif; ?>
+							<form action="applib/ehdsAction.php" method="post">
+								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
+								<input type="hidden" name="op" value="permit_decide">
+								<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
+								<div class="row">
+									<div class="col-md-3"><div class="form-group"><label>Valid until (max <?php echo EHDS_MAX_PERMIT_YEARS; ?> years)</label><input type="date" class="form-control" name="valid_to" value="<?php echo ehdsH($p['requestedUntil'] ?? ''); ?>"></div></div>
+									<div class="col-md-5"><div class="form-group"><label>Allowed tools (ids, comma separated; interactive tools must be listed)</label><input type="text" class="form-control" name="allowed_tools"></div></div>
+									<div class="col-md-4"><div class="form-group"><label>Specific conditions</label><input type="text" class="form-control" name="conditions"></div></div>
+								</div>
+								<div class="form-group"><label>Justification (required to refuse)</label><input type="text" class="form-control" name="justification"></div>
+								<button class="btn green" type="submit" name="decision" value="approve">Issue permit</button>
+								<button class="btn red btn-outline" type="submit" name="decision" value="reject">Refuse</button>
+							</form>
+						</div>
+					<?php endforeach; ?>
+					<?php if (!$requested): ?><p>No applications awaiting a decision.</p><?php endif; ?>
+
+					<h4>Active permits</h4>
+					<table class="table table-striped table-bordered">
+						<thead><tr><th>Project</th><th>PI</th><th>Datasets</th><th>Valid until</th><th>Tools</th><th></th></tr></thead>
+						<tbody>
+							<?php foreach ($active as $p): ?>
+								<tr>
+									<td><?php echo ehdsH($p['projectName']); ?></td>
+									<td><?php echo ehdsH($p['principalInvestigator']); ?></td>
+									<td><?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></td>
+									<td><?php echo ehdsH(ehdsDate($p['validTo'])); ?></td>
+									<td><?php echo ehdsH(implode(', ', (array) $p['allowedTools'])); ?></td>
+									<td>
+										<form action="applib/ehdsAction.php" method="post" class="form-inline">
+											<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
+											<input type="hidden" name="op" value="permit_revoke">
+											<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
+											<input type="text" class="form-control input-sm" name="reason" placeholder="Reason" required>
+											<button class="btn btn-xs red" type="submit">Revoke</button>
+										</form>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+							<?php if (!$active): ?><tr><td colspan="6">No active permits.</td></tr><?php endif; ?>
+						</tbody>
+					</table>
+				</div>
+			</div>
+		<?php endif; ?>
+
+		<?php if ($canReview): ?>
+			<div class="portlet light bordered">
+				<div class="portlet-title">
+					<div class="caption"><span class="caption-subject font-dark bold uppercase">Result release requests</span></div>
+				</div>
+				<div class="portlet-body">
+					<?php foreach ($pending as $r): ?>
+						<div class="well">
+							<h4>Request <?php echo ehdsH($r['_id']); ?> <small>by <?php echo ehdsH($r['requestedBy']); ?> · <?php echo ehdsH(ehdsDate($r['createdAt'])); ?></small></h4>
+							<p><strong>Researcher's statement:</strong> <?php echo ehdsH($r['justification']); ?></p>
+							<table class="table table-condensed">
+								<tr><th>File</th><th>Size</th><th>SHA-256</th><th></th></tr>
+								<?php foreach ($r['files'] as $f): ?>
+									<tr>
+										<td><?php echo ehdsH($f['name']); ?></td>
+										<td><?php echo ehdsH(formatSize((int) $f['size'])); ?></td>
+										<td><code><?php echo ehdsH($f['sha256']); ?></code></td>
+										<td><a class="btn btn-xs blue" href="applib/ehdsAction.php?op=review_file&request=<?php echo urlencode($r['_id']); ?>&file=<?php echo urlencode($f['fileId']); ?>"><i class="fa fa-download"></i> Inspect</a></td>
+									</tr>
+								<?php endforeach; ?>
+							</table>
+							<form action="applib/ehdsAction.php" method="post">
+								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
+								<input type="hidden" name="op" value="release_decide">
+								<input type="hidden" name="request_id" value="<?php echo ehdsH($r['_id']); ?>">
+								<div class="checkbox"><label><input type="checkbox" name="confirm_non_personal" value="1"> I have checked that these files contain only non-personal data, including anonymised statistical data (Art. 73(2))</label></div>
+								<div class="form-group"><label>Comment (required to reject)</label><input type="text" class="form-control" name="comment"></div>
+								<button class="btn green" type="submit" name="decision" value="approve">Authorise download</button>
+								<button class="btn red btn-outline" type="submit" name="decision" value="reject">Reject</button>
+							</form>
+						</div>
+					<?php endforeach; ?>
+					<?php if (!$pending): ?><p>No release requests awaiting review.</p><?php endif; ?>
+				</div>
+			</div>
+		<?php endif; ?>
+
+		<div class="portlet light bordered">
+			<div class="portlet-title">
+				<div class="caption"><span class="caption-subject font-dark bold uppercase">Audit trail (latest 50)</span></div>
+			</div>
+			<div class="portlet-body">
+				<table class="table table-condensed table-striped">
+					<thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Details</th></tr></thead>
+					<tbody>
+						<?php foreach ($audit as $a): ?>
+							<tr>
+								<td><?php echo ehdsH(ehdsDate($a['ts'])); ?></td>
+								<td><?php echo ehdsH($a['actor']); ?></td>
+								<td><?php echo ehdsH($a['event']); ?></td>
+								<td><small><?php echo ehdsH(json_encode($a['context'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)); ?></small></td>
+							</tr>
+						<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+		</div>
+	</div>
+</div>
+<?php require __DIR__ . "/layout_bottom.inc.php";
