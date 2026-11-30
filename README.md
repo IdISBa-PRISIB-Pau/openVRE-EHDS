@@ -1,3 +1,6 @@
+# Open Virtual Research Environment - EHDS
+This is an attempt to implement EHDS roles and workflows to the openVRE-core-dev made with help of Claude Sonnet 5.5 with demostration purpouses only.
+
 
 # Open Virtual Research Environment core development (openVRE-core-dev)
 
