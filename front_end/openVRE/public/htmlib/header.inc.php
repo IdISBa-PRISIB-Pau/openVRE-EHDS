@@ -206,6 +206,9 @@
 		case 'form':
 		case 'linkedAccount':
 		case 'logout':
+		case 'holder':
+		case 'hdab':
+		case 'researcher':
 
 	?>
 			<link href="assets/layouts/layout/css/layout.css" rel="stylesheet" type="text/css" />
