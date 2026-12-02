@@ -91,7 +91,7 @@ require __DIR__ . "/layout_top.inc.php";
 				<div class="caption"><span class="caption-subject font-dark bold uppercase">Apply for access to datasets</span></div>
 			</div>
 			<div class="portlet-body">
-				<form action="applib/ehdsAction.php" method="post">
+				<form action="applib/ehdsAction.php" method="post" enctype="multipart/form-data">
 					<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
 					<input type="hidden" name="op" value="permit_request">
 					<div class="form-group">
@@ -110,6 +110,14 @@ require __DIR__ . "/layout_top.inc.php";
 						<?php if (!$available): ?><p>No datasets are available yet.</p><?php endif; ?>
 					</div>
 					<div class="form-group"><label>Detailed purpose *</label><textarea class="form-control" name="purpose" rows="4" required></textarea></div>
+					<div class="row">
+						<div class="col-md-6">
+							<div class="form-group"><label>Research protocol * <small>(PDF, DOC, DOCX, ODT or TXT, max 20 MB)</small></label><input type="file" class="form-control" name="protocol" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
+						</div>
+						<div class="col-md-6">
+							<div class="form-group"><label>Ethics committee approval * <small>(same formats)</small></label><input type="file" class="form-control" name="ethics" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
+						</div>
+					</div>
 					<div class="row">
 						<div class="col-md-6">
 							<div class="form-group"><label>Requested end date</label><input type="date" class="form-control" name="requested_until"></div>

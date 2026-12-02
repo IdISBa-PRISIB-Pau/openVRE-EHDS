@@ -10,6 +10,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'rev
     exit;
 }
 
+// HDAB reviewer downloads a supporting document of a permit application (audited, attachment)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'permit_doc') {
+    ehdsStreamApplicationDoc((string) ($_GET['permit'] ?? ''), (string) ($_GET['kind'] ?? ''));
+    exit;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
     exit;
@@ -62,7 +68,7 @@ try {
 
         // researcher
         case 'permit_request':
-            $permitId = ehdsRequestPermit($_POST);
+            $permitId = ehdsRequestPermit($_POST, $_FILES);
             ehdsFlash('success', "Permit application $permitId submitted to the HDAB.");
             break;
 

@@ -76,6 +76,13 @@ require __DIR__ . "/layout_top.inc.php";
 							<p><strong>Datasets:</strong> <?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></p>
 							<p><strong>Authorised persons:</strong> <?php echo ehdsH(implode(', ', (array) $p['authorisedUsers'])); ?></p>
 							<p><strong>Purpose:</strong> <?php echo ehdsH($p['purpose']); ?></p>
+							<p><strong>Supporting documents:</strong>
+								<?php foreach ((array) ($p['documents'] ?? []) as $doc): ?>
+									<a class="btn btn-xs blue" href="applib/ehdsAction.php?op=permit_doc&permit=<?php echo urlencode($p['_id']); ?>&kind=<?php echo urlencode($doc['kind']); ?>"><i class="fa fa-download"></i> <?php echo ehdsH($doc['label']); ?></a>
+									<small><?php echo ehdsH($doc['name']); ?> (sha256 <?php echo ehdsH(substr($doc['sha256'], 0, 12)); ?>…)</small>&nbsp;
+								<?php endforeach; ?>
+								<?php if (empty($p['documents'])): ?><em>none attached</em><?php endif; ?>
+							</p>
 							<?php if (!empty($p['requestedUntil'])): ?><p><strong>Requested end date:</strong> <?php echo ehdsH($p['requestedUntil']); ?></p><?php endif; ?>
 							<form action="applib/ehdsAction.php" method="post">
 								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">

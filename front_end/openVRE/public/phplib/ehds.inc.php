@@ -365,7 +365,43 @@ function ehdsIsControlledProject(?string $projectCode, ?string $ownerInternalId)
     ]) > 0;
 }
 
-function ehdsRequestPermit(array $input): string
+const EHDS_APPLICATION_DOC_KINDS = [
+    'protocol' => 'Research protocol',
+    'ethics' => 'Ethics committee approval',
+];
+const EHDS_APPLICATION_DOC_EXT = ['pdf', 'doc', 'docx', 'odt', 'txt'];
+const EHDS_APPLICATION_DOC_MAX = 20 * 1024 * 1024;
+
+/**
+ * Validates the supporting documents of an access application (one file per kind, all required).
+ * Returns [kind => upload]. Throws before anything is stored.
+ */
+function ehdsValidateApplicationDocs(array $files): array
+{
+    $out = [];
+    foreach (EHDS_APPLICATION_DOC_KINDS as $kind => $label) {
+        $uploads = ehdsNormaliseUploads($files[$kind] ?? null);
+        if (count($uploads) !== 1) {
+            throw new UnexpectedValueException("Attach exactly one file for: $label.");
+        }
+        $upload = $uploads[0];
+        if ($upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) {
+            throw new UnexpectedValueException("Upload failed for: $label (code {$upload['error']}).");
+        }
+        if ($upload['size'] <= 0 || $upload['size'] > EHDS_APPLICATION_DOC_MAX) {
+            throw new UnexpectedValueException("$label must be between 1 byte and " . (EHDS_APPLICATION_DOC_MAX / 1048576) . " MB.");
+        }
+        $ext = strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION));
+        if (!in_array($ext, EHDS_APPLICATION_DOC_EXT, true)) {
+            throw new UnexpectedValueException("$label: allowed file types are " . implode(', ', EHDS_APPLICATION_DOC_EXT) . ".");
+        }
+        $out[$kind] = $upload + ['ext' => $ext];
+    }
+
+    return $out;
+}
+
+function ehdsRequestPermit(array $input, array $files = []): string
 {
     ehdsRequire(Permission::RequestPermit);
 
@@ -392,6 +428,8 @@ function ehdsRequestPermit(array $input): string
         throw new UnexpectedValueException("A detailed purpose is required (Art. 68(10)(b)).");
     }
 
+    $docUploads = ehdsValidateApplicationDocs($files);
+
     $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
         'projectCode' => $projectCode,
         'ownerInternalId' => $_SESSION['internalUserId'],
@@ -408,8 +446,28 @@ function ehdsRequestPermit(array $input): string
         }
     }
 
+    $permitId = ehdsNewId('PERMIT');
+    $docDir = ehdsRoot() . '/applications/' . $permitId;
+    ehdsEnsureDir($docDir);
+    $documents = [];
+    foreach ($docUploads as $kind => $upload) {
+        $stored = $kind . '.' . $upload['ext'];
+        if (!move_uploaded_file($upload['tmp_name'], "$docDir/$stored")) {
+            throw new UnexpectedValueException("Could not store " . EHDS_APPLICATION_DOC_KINDS[$kind] . ".");
+        }
+        chmod("$docDir/$stored", 0640);
+        $documents[] = [
+            'kind' => $kind,
+            'label' => EHDS_APPLICATION_DOC_KINDS[$kind],
+            'name' => cleanName(basename($upload['name'])),
+            'stored' => $stored,
+            'size' => filesize("$docDir/$stored"),
+            'sha256' => hash_file('sha256', "$docDir/$stored"),
+        ];
+    }
+
     $permit = [
-        '_id' => ehdsNewId('PERMIT'),
+        '_id' => $permitId,
         'projectId' => $input['project_id'],
         'projectCode' => $projectCode,
         'projectName' => $project['name'] ?? $projectCode,
@@ -418,13 +476,14 @@ function ehdsRequestPermit(array $input): string
         'authorisedUsers' => $team,
         'datasetIds' => $datasetIds,
         'purpose' => $purpose,
+        'documents' => $documents,
         'requestedUntil' => sanitizeString($input['requested_until'] ?? ''),
         'status' => 'requested',
         'allowedTools' => [],
         'createdAt' => new UTCDateTime(),
     ];
     $GLOBALS['ehdsPermitsCol']->insertOne($permit);
-    ehdsAudit('permit.requested', ['permitId' => $permit['_id'], 'projectCode' => $projectCode, 'datasetIds' => $datasetIds]);
+    ehdsAudit('permit.requested', ['permitId' => $permit['_id'], 'projectCode' => $projectCode, 'datasetIds' => $datasetIds, 'documents' => array_column($documents, 'sha256', 'kind')]);
 
     return $permit['_id'];
 }
@@ -733,6 +792,43 @@ function ehdsDecideRelease(string $id, string $decision, string $comment, bool $
 
     $GLOBALS['ehdsOutputsCol']->updateOne(['_id' => $id], ['$set' => $set]);
     ehdsAudit('release.' . $decision, ['requestId' => $id, 'comment' => $comment]);
+}
+
+/**
+ * HDAB reviewer reads a supporting document of a permit application. Path comes from the stored permit.
+ */
+function ehdsStreamApplicationDoc(string $permitId, string $kind): void
+{
+    ehdsRequire(Permission::DecidePermit);
+
+    $permit = ehdsGetPermit($permitId);
+    $entry = null;
+    foreach (($permit['documents'] ?? []) as $candidate) {
+        if ($candidate['kind'] === $kind) {
+            $entry = $candidate;
+        }
+    }
+    if (!$entry) {
+        throw new UnexpectedValueException("Document not part of this application.");
+    }
+
+    $dir = realpath(ehdsRoot() . '/applications/' . $permitId);
+    $abs = $dir ? realpath($dir . '/' . $entry['stored']) : false;
+    if (!$abs || strpos($abs, $dir . DIRECTORY_SEPARATOR) !== 0 || !is_file($abs)) {
+        throw new UnexpectedValueException("Document not available.");
+    }
+
+    ehdsAudit('permit.document_read', ['permitId' => $permitId, 'kind' => $kind]);
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/octet-stream');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $entry['name']) . '"');
+    header('Content-Length: ' . filesize($abs));
+    readfile($abs);
+    exit(0);
 }
 
 /**
