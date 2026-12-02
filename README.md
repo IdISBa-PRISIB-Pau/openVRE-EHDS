@@ -2,6 +2,73 @@
 This is an attempt to implement EHDS roles and workflows to the openVRE-core-dev made with help of Claude Sonnet 5.5 with demostration purpouses only.
 
 
+## EHDS adaptation
+
+Implements, for demonstration purposes, the roles and workflows of the European Health Data Space (Regulation (EU) 2025/327) on top of openVRE-core-dev.
+
+### Roles (Keycloak realm roles, `roles` claim)
+
+| Role | Can |
+|---|---|
+| `ehds-data-holder` | Upload datasets into HDAB-controlled staging |
+| `ehds-hdab` | Approve/reject datasets, decide permit applications, authorise results release, revoke permits |
+| `ehds-data-user` | Apply for access, work on approved data in a project, request release of results |
+
+### Workflow
+
+1. **Data upload (holder).** Files go to a staging area (Art. 60, 73(2)). Researchers cannot see them until the HDAB approves the dataset (with a note on, e.g., pseudonymisation).
+2. **Access application (researcher).** The researcher selects project and datasets, states the purpose and **attaches the research protocol and the ethics committee approval** (both required; PDF, DOC, DOCX, ODT or TXT, max 20 MB). Documents are stored outside user data; their sha256 is recorded on the permit and in the audit log.
+3. **Data permit (HDAB).** The HDAB reviews the application and downloads the supporting documents (each download is audited), then issues a permit with validity (max 10 years, Art. 68), allowed tools and conditions, or refuses it with a justification. Approved datasets appear in the project as read-only hard links under `ehds/`.
+4. **Processing.** Only tools listed in the permit can run, inside the secure environment. Egress paths (download, view, move, launch) are gated.
+5. **Release of results (HDAB).** The researcher requests release of specific result files. The HDAB inspects them and authorises or refuses. The authorisation is bound to the file's size and modification time, so a file changed afterwards needs a new request. Only authorised files can be downloaded (Art. 73(2)).
+6. **Audit.** Identifiable log of all EHDS actions, kept at least 1 year (Art. 73(1)(e)).
+
+### Main files
+
+- `front_end/openVRE/public/phplib/ehds.inc.php`: core library (datasets, permits, releases, gates, audit).
+- `front_end/openVRE/public/ehds/{holder,hdab,researcher}.php`: role pages.
+- `front_end/openVRE/public/applib/ehdsAction.php`: POST endpoint (CSRF-protected) plus audited GET downloads (`review_file`, `permit_doc`).
+- `mongodb/init_documents/ehds_*.json`, `role_permissions.json`, `mongodb/migrations/ehds-roles.js`, `keycloak/realms/realm-sample.json`.
+- `scripts/ehds_expire.php`: expires permits and releases (schedule it, e.g. daily).
+- `ehds_logic_test.php`: logic test of the core rules.
+
+### Running it (Windows, Docker Desktop, Git Bash)
+
+Run from a normal Windows folder (not WSL), with Docker Desktop running and your user in the `docker-users` group.
+
+1. **Line endings.** Shell scripts must be LF or `bao-server` will not start:
+   ```bash
+   git config core.autocrlf false
+   find . -name '*.sh' -not -path './.git/*' -exec sed -i 's/\r$//' {} +
+   ```
+2. **`.env`** from `.env.sample`. Set `KEYCLOAK_SERVER=http://host.docker.internal:9099` (resolvable from both the browser and the containers; otherwise Apache's `mod_auth_openidc` cannot reach Keycloak and login returns a 500).
+3. **Config.** `cp front_end/openVRE/config/globals.inc.php.sample front_end/openVRE/config/globals.inc.php`. An older copy that lacks `$GLOBALS['userDataDir']` causes "Cannot access VRE data".
+4. **Start:** `docker compose --profile local_auth up -d --build`
+5. **Existing Mongo volume.** `init_documents` only load when the volume is first created. If it predates the EHDS changes, run the migration:
+   ```bash
+   MSYS_NO_PATHCONV=1 docker exec -i my-mongodb mongosh -u user -p user --authenticationDatabase openVRE openVRE --quiet < mongodb/migrations/ehds-roles.js
+   ```
+6. **Keycloak** (`http://host.docker.internal:9099`, realm `project`, client `open-vre`): create three users with passwords and assign the realm roles `ehds-data-user`, `ehds-data-holder`, `ehds-hdab`. Recreating the containers wipes Keycloak users.
+7. Log in at `http://openvre.localhost:8088` (accept the terms of use on first login).
+
+Prefix `docker exec` commands with `MSYS_NO_PATHCONV=1` in Git Bash, otherwise paths starting with `/` get rewritten.
+
+### Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `bao-server` does not start | CRLF in `openbao-dev-entrypoint.sh`; see step 1 |
+| Internal Server Error on login | Keycloak not reachable from Apache; see step 2 |
+| "Cannot access VRE data" | `userDataDir` missing in `globals.inc.php`; see step 3 |
+| No EHDS menu / roles missing | Mongo volume predates the patch; see step 5 |
+| Huge logo or unstyled EHDS pages | Page name missing from the layout whitelist in `htmlib/header.inc.php` (`holder`, `hdab`, `researcher` must be listed) |
+
+### Status
+
+Tested end to end so far: holder upload, HDAB dataset approval, researcher application (with documents). Still to test: permit issue and project attach (hard links across the Windows bind mount), running a tool, release request and authorised download.
+
+
+
 # Open Virtual Research Environment core development (openVRE-core-dev)
 
 OpenVRE (Open Virtual Research Environment) is an open-source, cloud-based platform designed to facilitate the creation, 
