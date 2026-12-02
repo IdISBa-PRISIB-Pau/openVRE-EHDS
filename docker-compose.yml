@@ -19,7 +19,7 @@ services:
     networks:
       net_vre:
         ipv4_address: 172.21.0.10
-    restart: on-failure:2
+    restart: unless-stopped
 
 
   bao-server:
@@ -39,7 +39,7 @@ services:
     networks:
       net_vre:
         ipv4_address: 172.21.0.18
-    restart: on-failure:2
+    restart: unless-stopped
 
   keycloak:
     container_name: keycloak
@@ -59,7 +59,7 @@ services:
     networks:
       net_vre:
         ipv4_address: 172.21.0.12
-    restart: on-failure:2
+    restart: unless-stopped
 
   front_end:
     pull_policy: never
@@ -107,7 +107,7 @@ services:
     networks:
       net_vre:
         ipv4_address: 172.21.0.14
-    restart: on-failure:2
+    restart: unless-stopped
 
   sgecore:
     pull_policy: never
@@ -141,7 +141,7 @@ services:
       - "6444:6444"
     extra_hosts:
       - "front_end:172.21.0.14"
-    restart: on-failure:2
+    restart: unless-stopped
 
 volumes:
   mongo_data:
