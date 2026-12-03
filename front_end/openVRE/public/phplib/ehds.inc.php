@@ -12,6 +12,8 @@
 use MongoDB\BSON\UTCDateTime;
 use OpenVRE\Permission;
 
+require_once __DIR__ . '/ehds_treatment.inc.php';
+
 const EHDS_ROLE_HOLDER = 'ehds-data-holder';
 const EHDS_ROLE_HDAB = 'ehds-hdab';
 const EHDS_ROLE_USER = 'ehds-data-user';
@@ -185,7 +187,7 @@ function ehdsHolderUpload(array $input, array $files): array
 
     if ($datasetId !== '') {
         $dataset = $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $datasetId, 'holderUserId' => $holderId]);
-        if (!$dataset || $dataset['state'] !== 'staged') {
+        if (!$dataset || !in_array($dataset['state'], ['staged', 'returned'], true)) {
             throw new UnexpectedValueException("Dataset not found or no longer open for uploads.");
         }
     } else {
@@ -242,7 +244,7 @@ function ehdsHolderUpload(array $input, array $files): array
         if ($name === '' || $name[0] === '.' || in_array($name, $known, true) || file_exists("$dir/$name")) {
             throw new UnexpectedValueException("Invalid or duplicated file name '$name'.");
         }
-        if (!move_uploaded_file($upload['tmp_name'], "$dir/$name")) {
+        if (!ehdsMoveUploadedFile($upload['tmp_name'], "$dir/$name")) {
             throw new UnexpectedValueException("Could not store '$name'.");
         }
 
@@ -258,6 +260,17 @@ function ehdsHolderUpload(array $input, array $files): array
     ehdsAudit('dataset.files_uploaded', ['datasetId' => $dataset['_id'], 'files' => array_column($added, 'name')]);
 
     return ehdsGetDataset($dataset['_id']);
+}
+
+/** Thin wrappers so the logic can be tested from the command line (EHDS_TESTING is defined only by the tests). */
+function ehdsIsUploadedFile(string $path): bool
+{
+    return defined('EHDS_TESTING') ? is_file($path) : is_uploaded_file($path);
+}
+
+function ehdsMoveUploadedFile(string $from, string $to): bool
+{
+    return defined('EHDS_TESTING') ? rename($from, $to) : move_uploaded_file($from, $to);
 }
 
 function ehdsNormaliseUploads($filesEntry): array
@@ -293,7 +306,7 @@ function ehdsNormaliseUploads($filesEntry): array
 /**
  * HDAB decision on a staged dataset: approve (moved out of staging, made read-only) or reject.
  */
-function ehdsDecideDataset(string $id, string $decision, string $note, string $preparation = ''): void
+function ehdsDecideDataset(string $id, string $decision, string $note, string $preparation = '', array $input = []): void
 {
     ehdsRequire(Permission::DecideDataset);
 
@@ -307,6 +320,7 @@ function ehdsDecideDataset(string $id, string $decision, string $note, string $p
         if (trim($preparation) === '' || empty($dataset['files'])) {
             throw new UnexpectedValueException("Approval needs at least one file and a statement of how the data was prepared (pseudonymised/anonymised).");
         }
+        ehdsRequireClassified($dataset);
 
         ehdsEnsureDir(ehdsDatasetsRoot());
         $from = ehdsStagingRoot() . '/' . $id;
@@ -321,6 +335,13 @@ function ehdsDecideDataset(string $id, string $decision, string $note, string $p
 
         $set['state'] = 'available';
         $set['preparation'] = trim($preparation);
+    } elseif ($decision === 'return') {
+        if (trim($note) === '') {
+            throw new UnexpectedValueException("Explain to the holder what has to change.");
+        }
+        $set['state'] = 'returned';
+        $set['returnedAt'] = new UTCDateTime();
+        $set['requiredTreatments'] = ehdsParseTreatmentInput($dataset, $input);
     } elseif ($decision === 'reject') {
         if (trim($note) === '') {
             throw new UnexpectedValueException("A justification is required to reject a dataset.");
@@ -332,6 +353,320 @@ function ehdsDecideDataset(string $id, string $decision, string $note, string $p
 
     $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => $set]);
     ehdsAudit('dataset.' . $decision, ['datasetId' => $id, 'note' => $note]);
+}
+
+/////////////////////////////////
+/////// Variable classification and treatment
+/////////////////////////////////
+
+/** Secret used to pseudonymise one dataset: derived from an HDAB master key that never leaves the server. */
+function ehdsPseudonymKey(string $datasetId): string
+{
+    $dir = ehdsRoot() . '/keys';
+    $file = "$dir/master.key";
+    if (!is_file($file)) {
+        ehdsEnsureDir($dir);
+        chmod($dir, 0700);
+        file_put_contents($file, bin2hex(random_bytes(32)), LOCK_EX);
+        chmod($file, 0600);
+    }
+
+    return hash_hmac('sha256', $datasetId, trim((string) file_get_contents($file)));
+}
+
+/** [file name => [columns]] for the tabular files of a dataset still in staging. */
+function ehdsDatasetTables(array $dataset): array
+{
+    $tables = [];
+    foreach ((array) ($dataset['files'] ?? []) as $file) {
+        if (!ehdsIsTabularName($file['name'])) {
+            continue;
+        }
+        $path = ehdsStagingRoot() . '/' . $dataset['_id'] . '/' . $file['name'];
+        if (is_file($path)) {
+            $tables[$file['name']] = ehdsTableColumns($path);
+        }
+    }
+
+    return $tables;
+}
+
+/** Variables of a dataset as [file => [column => ['class' => ..., 'note' => ...]]]. */
+function ehdsVariableMap(array $dataset): array
+{
+    $map = [];
+    foreach ((array) ($dataset['variables'] ?? []) as $v) {
+        $map[$v['file']][$v['column']] = ['class' => $v['class'], 'note' => $v['note'] ?? ''];
+    }
+
+    return $map;
+}
+
+/** Columns of tabular files that have no classification yet: list of "file: column". */
+function ehdsUnclassified(array $dataset): array
+{
+    $map = ehdsVariableMap($dataset);
+    $missing = [];
+    foreach (ehdsDatasetTables($dataset) as $file => $columns) {
+        foreach ($columns as $column) {
+            if (empty($map[$file][$column]['class'])) {
+                $missing[] = "$file: $column";
+            }
+        }
+    }
+
+    return $missing;
+}
+
+function ehdsRequireClassified(array $dataset): void
+{
+    $missing = ehdsUnclassified($dataset);
+    if ($missing) {
+        throw new UnexpectedValueException("The holder has not classified all variables yet (" . count($missing) . " missing, e.g. " . $missing[0] . ").");
+    }
+}
+
+/** Holder classifies every column of the tabular files of one of their datasets. */
+function ehdsClassifyDataset(string $id, array $input): void
+{
+    ehdsRequire(Permission::UploadDataset);
+
+    $dataset = $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $id, 'holderUserId' => $_SESSION['userId']]);
+    if (!$dataset || !in_array($dataset['state'], ['staged', 'returned'], true)) {
+        throw new UnexpectedValueException("Dataset not found or no longer open for changes.");
+    }
+
+    $variables = [];
+    foreach (ehdsDatasetTables($dataset) as $file => $columns) {
+        foreach ($columns as $column) {
+            $class = (string) ($input['class'][$file][$column] ?? '');
+            if (!isset(EHDS_VAR_CLASSES[$class])) {
+                throw new UnexpectedValueException("Choose a class for '$column' in $file.");
+            }
+            $variables[] = [
+                'file' => $file,
+                'column' => $column,
+                'class' => $class,
+                'note' => sanitizeString($input['note'][$file][$column] ?? ''),
+            ];
+        }
+    }
+    if (!$variables) {
+        throw new UnexpectedValueException("This dataset has no tabular (CSV/TSV) files to classify.");
+    }
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => ['variables' => $variables, 'classifiedAt' => new UTCDateTime()]]);
+    $counts = array_count_values(array_column($variables, 'class'));
+    ehdsAudit('dataset.classified', ['datasetId' => $id, 'counts' => $counts]);
+}
+
+/** Holder removes one file from a dataset that is still open (staged or returned), e.g. to upload a treated replacement. */
+function ehdsRemoveDatasetFile(string $id, string $name): void
+{
+    ehdsRequire(Permission::UploadDataset);
+
+    $dataset = $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $id, 'holderUserId' => $_SESSION['userId']]);
+    if (!$dataset || !in_array($dataset['state'], ['staged', 'returned'], true)) {
+        throw new UnexpectedValueException("Dataset not found or no longer open for changes.");
+    }
+
+    $files = array_values(array_filter((array) $dataset['files'], fn($f) => $f['name'] !== $name));
+    if (count($files) === count((array) $dataset['files'])) {
+        throw new UnexpectedValueException("File not found in this dataset.");
+    }
+    $path = ehdsStagingRoot() . '/' . $id . '/' . basename($name);
+    if (is_file($path) && !unlink($path)) {
+        throw new UnexpectedValueException("Could not remove the file.");
+    }
+
+    $variables = array_values(array_filter((array) ($dataset['variables'] ?? []), fn($v) => $v['file'] !== $name));
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => ['files' => $files, 'variables' => $variables, 'updatedAt' => new UTCDateTime()]]);
+    ehdsAudit('dataset.file_removed', ['datasetId' => $id, 'file' => $name]);
+}
+
+function ehdsResubmitDataset(string $id): void
+{
+    ehdsRequire(Permission::UploadDataset);
+
+    $dataset = $GLOBALS['ehdsDatasetsCol']->findOne(['_id' => $id, 'holderUserId' => $_SESSION['userId'], 'state' => 'returned']);
+    if (!$dataset) {
+        throw new UnexpectedValueException("Dataset not found or not returned by the HDAB.");
+    }
+    if (empty($dataset['files'])) {
+        throw new UnexpectedValueException("Upload the revised files first.");
+    }
+    ehdsRequireClassified($dataset);
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => ['state' => 'staged', 'resubmittedAt' => new UTCDateTime()]]);
+    ehdsAudit('dataset.resubmitted', ['datasetId' => $id]);
+}
+
+/**
+ * Reads the HDAB's treatment form: treat[file][column] = method, param[file][column] = parameter.
+ * Returns [file => [column => ['method', 'param']]] without the "none" entries.
+ */
+function ehdsParseTreatmentInput(array $dataset, array $input): array
+{
+    $spec = [];
+    $tables = ehdsDatasetTables($dataset);
+    foreach ((array) ($input['treat'] ?? []) as $file => $columns) {
+        if (!isset($tables[$file]) || !is_array($columns)) {
+            throw new UnexpectedValueException("Unknown file '$file'.");
+        }
+        foreach ($columns as $column => $method) {
+            if (!in_array($column, $tables[$file], true)) {
+                throw new UnexpectedValueException("Unknown column '$column' in $file.");
+            }
+            if ($method === '' || $method === 'none') {
+                continue;
+            }
+            $spec[$file][$column] = ehdsNormaliseTreatment($column, (string) $method, $input['param'][$file][$column] ?? '');
+        }
+    }
+
+    return $spec;
+}
+
+/**
+ * HDAB treats the dataset itself (Art. 57(1)(b), Art. 66): preview only, or apply and publish.
+ * The original files stay in a restricted folder; researchers only ever see the treated copy.
+ * Returns the per-file reports.
+ */
+function ehdsTreatDataset(string $id, array $input, bool $apply, string $note = ''): array
+{
+    ehdsRequire(Permission::DecideDataset);
+
+    $dataset = ehdsGetDataset($id);
+    if (!$dataset || $dataset['state'] !== 'staged') {
+        throw new UnexpectedValueException("Dataset not found or not awaiting a decision.");
+    }
+    ehdsRequireClassified($dataset);
+
+    $spec = ehdsParseTreatmentInput($dataset, $input);
+    $varMap = ehdsVariableMap($dataset);
+    $tables = ehdsDatasetTables($dataset);
+
+    // Direct identifiers cannot stay as they are in data made available for secondary use
+    $left = [];
+    foreach ($tables as $file => $columns) {
+        foreach ($columns as $column) {
+            $method = $spec[$file][$column]['method'] ?? 'none';
+            if (($varMap[$file][$column]['class'] ?? '') === 'direct_identifier' && !in_array($method, ['drop', 'pseudonymise'], true)) {
+                $left[] = "$file: $column";
+            }
+        }
+    }
+    if ($left) {
+        throw new UnexpectedValueException("Direct identifiers must be removed or pseudonymised (" . implode(', ', $left) . ").");
+    }
+
+    $key = ehdsPseudonymKey($id);
+    $from = ehdsStagingRoot() . '/' . $id;
+    $to = ehdsDatasetsRoot() . '/' . $id;
+
+    if ($apply) {
+        ehdsEnsureDir(ehdsDatasetsRoot());
+        if (file_exists($to)) {
+            throw new UnexpectedValueException("A published copy of this dataset already exists.");
+        }
+        ehdsEnsureDir($to);
+    }
+
+    $reports = [];
+    $newFiles = [];
+    try {
+        foreach ((array) $dataset['files'] as $file) {
+            $name = $file['name'];
+            $in = "$from/$name";
+            if (!is_file($in)) {
+                throw new UnexpectedValueException("File $name is missing from staging.");
+            }
+
+            if (isset($tables[$name])) {
+                $qi = array_keys(array_filter($varMap[$name] ?? [], fn($v) => $v['class'] === 'quasi_identifier'));
+                $fileSpec = $spec[$name] ?? [];
+                $reports[$name] = ehdsApplyTreatments($in, $apply ? "$to/$name" : null, $fileSpec, $key, $qi);
+            } elseif ($apply && !copy($in, "$to/$name")) {
+                throw new UnexpectedValueException("Could not copy $name.");
+            }
+
+            if ($apply) {
+                $newFiles[] = ['name' => $name, 'size' => filesize("$to/$name"), 'sha256' => hash_file('sha256', "$to/$name")];
+            }
+        }
+    } catch (\Throwable $e) {
+        if ($apply) {
+            foreach (glob("$to/*") ?: [] as $partial) {
+                @unlink($partial);
+            }
+            @rmdir($to);
+        }
+        throw $e;
+    }
+
+    if (!$apply) {
+        return $reports;
+    }
+
+    // Keep the originals, restricted, for provenance; they are never served to anybody
+    $originals = ehdsRoot() . '/originals';
+    ehdsEnsureDir($originals);
+    chmod($originals, 0700);
+    if (!rename($from, "$originals/$id")) {
+        throw new UnexpectedValueException("Could not archive the original files.");
+    }
+    foreach ($newFiles as $f) {
+        chmod("$to/{$f['name']}", 0444);
+    }
+    chmod($to, 0555);
+
+    $described = [];
+    foreach ($spec as $file => $columns) {
+        $described[] = "$file: " . ehdsDescribeTreatments($columns);
+    }
+    $preparation = 'Treated by the HDAB. ' . ($described ? implode(' | ', $described) : 'No column changes.');
+
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => $id], ['$set' => [
+        'state' => 'available',
+        'originalFiles' => (array) $dataset['files'],
+        'files' => $newFiles,
+        'preparation' => $preparation,
+        'treatment' => ['by' => $_SESSION['userId'], 'at' => new UTCDateTime(), 'spec' => $spec, 'reports' => $reports],
+        'decidedBy' => $_SESSION['userId'],
+        'decidedAt' => new UTCDateTime(),
+        'decisionNote' => $note,
+    ]]);
+    ehdsAudit('dataset.treated', [
+        'datasetId' => $id,
+        'spec' => $spec,
+        'reports' => $reports,
+        'inputSha256' => array_column((array) $dataset['files'], 'sha256', 'name'),
+        'outputSha256' => array_column($newFiles, 'sha256', 'name'),
+    ]);
+
+    return $reports;
+}
+
+/** Short text for researchers: what the dataset contains and how it was prepared. */
+function ehdsDatasetSummary(array $dataset): string
+{
+    $parts = [];
+    $counts = array_count_values(array_column((array) ($dataset['variables'] ?? []), 'class'));
+    if ($counts) {
+        $labels = ['direct_identifier' => 'direct identifiers', 'quasi_identifier' => 'quasi-identifiers', 'special_category' => 'special-category variables', 'other_personal' => 'other personal variables', 'non_personal' => 'non-personal variables'];
+        $items = [];
+        foreach ($labels as $key => $label) {
+            if (!empty($counts[$key])) {
+                $items[] = $counts[$key] . ' ' . $label;
+            }
+        }
+        $parts[] = 'Variables as classified by the holder: ' . implode(', ', $items) . '.';
+    }
+    if (!empty($dataset['preparation'])) {
+        $parts[] = 'Preparation: ' . $dataset['preparation'];
+    }
+
+    return implode(' ', $parts);
 }
 
 function ehdsWithdrawDataset(string $id): void
@@ -424,7 +759,7 @@ function ehdsValidateApplicationDocs(array $files): array
             throw new UnexpectedValueException("Attach exactly one file for: $label.");
         }
         $upload = $uploads[0];
-        if ($upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) {
+        if ($upload['error'] !== UPLOAD_ERR_OK || !ehdsIsUploadedFile($upload['tmp_name'])) {
             throw new UnexpectedValueException("Upload failed for: $label (code {$upload['error']}).");
         }
         if ($upload['size'] <= 0 || $upload['size'] > EHDS_APPLICATION_DOC_MAX) {
@@ -491,7 +826,7 @@ function ehdsRequestPermit(array $input, array $files = []): string
     $documents = [];
     foreach ($docUploads as $kind => $upload) {
         $stored = $kind . '.' . $upload['ext'];
-        if (!move_uploaded_file($upload['tmp_name'], "$docDir/$stored")) {
+        if (!ehdsMoveUploadedFile($upload['tmp_name'], "$docDir/$stored")) {
             throw new UnexpectedValueException("Could not store " . EHDS_APPLICATION_DOC_KINDS[$kind] . ".");
         }
         chmod("$docDir/$stored", 0640);
