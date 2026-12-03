@@ -36,7 +36,8 @@
           "id_list"
         ],
         "format": [
-          "TXT"
+          "TXT",
+          "CSV"
         ],
         "description": "Select file(s)",
         "required": true
