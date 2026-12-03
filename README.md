@@ -67,6 +67,27 @@ Prefix `docker exec` commands with `MSYS_NO_PATHCONV=1` in Git Bash, otherwise p
 
 Tested end to end so far: holder upload, HDAB dataset approval, researcher application (with documents). Still to test: permit issue and project attach (hard links across the Windows bind mount), running a tool, release request and authorised download.
 
+### To do
+
+**Finish the smoke test** (in this order)
+- [ ] HDAB issues the permit (allowed tool `mock_tool`) and downloads the application documents
+- [ ] Researcher opens the datasets in the project ("Open datasets in project"): check that hard links work across the Windows bind mount
+- [ ] Check that the `mock_tool:latest` image exists locally, then run the tool on the linked data
+- [ ] Researcher requests release of a result file; HDAB reviews and authorises it; researcher downloads it. Before authorisation the download must be refused
+- [ ] Schedule `scripts/ehds_expire.php` (permit and release expiry)
+
+**Functional improvements for the demo**
+- [ ] **Shared projects for research teams.** A research project normally has several researchers working on the same data. Core openVRE has no project sharing: a project belongs to one user (`owner`), and file queries and job launches are filtered by that user. The permit's "Other authorised persons" field is stored and checked, but the team members cannot open the PI's project, so today it has no practical effect. Needed: let a permit's authorised users access the project's files and launch tools, only while the permit is valid, and record each person's actions in the audit log. Until it is done, either leave the field out of the demo or have each researcher apply separately.
+- [ ] Workflow diagram on the role pages: shipped; review wording and article references with a legal reviewer.
+
+**Security hardening (secure processing environment, Art. 73)**
+Tool jobs run as Docker containers (`Tooljob.php`), and the current setup is not isolated enough for real health data:
+- [ ] The container mounts the user's **whole** data directory, so a job in one project can read and write the user's other projects. Mount only the active project's folder, with the dataset links read-only.
+- [ ] Containers run `--privileged` with `/var/run/docker.sock` mounted, so a tool can start other containers and reach the host and other users' data. Remove both.
+- [ ] Containers join the same Docker network as Mongo and the front end, with no egress limits. Use an isolated network with no internet and no access to internal services.
+- [ ] Run tools as a non-root user and set CPU and memory limits.
+- [ ] Note: the UI gates (download, view, move, launch inputs) do not protect against code running inside a tool container; this hardening does.
+
 
 
 # Open Virtual Research Environment core development (openVRE-core-dev)
