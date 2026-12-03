@@ -25,6 +25,7 @@ $datasetTitles = [];
 foreach (ehdsListDatasets() as $d) {
 	$datasetTitles[$d['_id']] = $d['title'];
 }
+$toolList = $canPermits ? ehdsListTools() : [];
 $csrf = ehdsH(ehdsCsrfToken());
 
 require __DIR__ . "/layout_top.inc.php";
@@ -91,7 +92,13 @@ require __DIR__ . "/layout_top.inc.php";
 								<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
 								<div class="row">
 									<div class="col-md-3"><div class="form-group"><label>Valid until (max <?php echo EHDS_MAX_PERMIT_YEARS; ?> years)</label><input type="date" class="form-control" name="valid_to" value="<?php echo ehdsH($p['requestedUntil'] ?? ''); ?>"></div></div>
-									<div class="col-md-5"><div class="form-group"><label>Allowed tools (ids, comma separated; interactive tools must be listed)</label><input type="text" class="form-control" name="allowed_tools"></div></div>
+									<div class="col-md-5"><div class="form-group"><label>Allowed tools</label>
+										<?php foreach ($toolList as $t): ?>
+											<label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;margin:2px 0;cursor:pointer"><input type="checkbox" name="allowed_tools[]" value="<?php echo ehdsH($t['id']); ?>" style="position:static;margin:3px 0 0 0;flex:none"> <span><?php echo ehdsH($t['name']); ?> <small>(<?php echo ehdsH($t['id']); ?><?php echo $t['interactive'] ? ', interactive' : ''; ?>)</small></span></label>
+										<?php endforeach; ?>
+										<?php if (!$toolList): ?><p class="help-block">No active tools are registered.</p><?php endif; ?>
+										<span class="help-block">Tick the tools this project may run. If none is ticked, all non-interactive tools are allowed; interactive tools must always be ticked.</span>
+									</div></div>
 									<div class="col-md-4"><div class="form-group"><label>Specific conditions</label><input type="text" class="form-control" name="conditions"></div></div>
 								</div>
 								<div class="form-group"><label>Justification (required to refuse)</label><input type="text" class="form-control" name="justification"></div>

@@ -495,6 +495,23 @@ function ehdsRequestPermit(array $input, array $files = []): string
     return $permit['_id'];
 }
 
+/**
+ * Active tools the HDAB can allow in a permit: [['id', 'name', 'interactive'], ...].
+ */
+function ehdsListTools(): array
+{
+    $out = [];
+    foreach ($GLOBALS['toolsCol']->find(['status' => 1], ['sort' => ['name' => 1]]) as $tool) {
+        $out[] = [
+            'id' => (string) $tool['_id'],
+            'name' => (string) ($tool['name'] ?? $tool['_id']),
+            'interactive' => !empty($tool['infrastructure']['interactive']),
+        ];
+    }
+
+    return $out;
+}
+
 function ehdsDecidePermit(string $id, string $decision, array $input): void
 {
     ehdsRequire(Permission::DecidePermit);
@@ -514,7 +531,22 @@ function ehdsDecidePermit(string $id, string $decision, array $input): void
             throw new UnexpectedValueException("The end date must be in the future and at most " . EHDS_MAX_PERMIT_YEARS . " years ahead (Art. 68(12)).");
         }
 
-        $tools = array_values(array_filter(array_map('trim', preg_split('/[\s,;]+/', (string) ($input['allowed_tools'] ?? ''), -1, PREG_SPLIT_NO_EMPTY))));
+        $requestedTools = is_array($input['allowed_tools'] ?? null)
+            ? $input['allowed_tools']
+            : preg_split('/[\s,;]+/', (string) ($input['allowed_tools'] ?? ''), -1, PREG_SPLIT_NO_EMPTY);
+        $known = array_column(ehdsListTools(), 'id');
+        $tools = [];
+        foreach ($requestedTools as $toolId) {
+            $toolId = trim((string) $toolId);
+            if ($toolId === '') {
+                continue;
+            }
+            if (!in_array($toolId, $known, true)) {
+                throw new UnexpectedValueException("Unknown or inactive tool '$toolId'.");
+            }
+            $tools[] = $toolId;
+        }
+        $tools = array_values(array_unique($tools));
         $set += [
             'status' => 'approved',
             'validFrom' => new UTCDateTime(),
