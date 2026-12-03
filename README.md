@@ -84,16 +84,16 @@ Everything in the stack is portable except a few values in `.env` that describe 
 
 ### Status
 
-Tested end to end so far: holder upload, HDAB dataset approval, researcher application (with documents). Still to test: permit issue and project attach (hard links across the Windows bind mount), running a tool, release request and authorised download.
+The full flow has been tested end to end on Docker Desktop (Windows): holder upload, HDAB dataset approval, researcher application with documents, permit, linking datasets into the project, running `mock_tool`, refused download, release request, HDAB authorisation and download. Open: scheduling `scripts/ehds_expire.php`, a negative test that a modified file needs a new release, and the items under To do.
 
 ### To do
 
 **Finish the smoke test** (in this order)
-- [ ] HDAB issues the permit (allowed tool `mock_tool`) and downloads the application documents
-- [ ] Researcher opens the datasets in the project ("Open datasets in project"): check that hard links work across the Windows bind mount
+- [x] HDAB issues the permit (allowed tool `mock_tool`) and downloads the application documents
+- [x] Researcher opens the datasets in the project ("Open datasets in project"): check that hard links work across the Windows bind mount
 - [x] `mock_tool:latest` image built locally (`bash scripts/build_tools.sh`)
-- [ ] Set `FRONTEND_HOST_PATH` for the engine and run the tool on the linked data (expect `.results.json` in the run folder)
-- [ ] Researcher requests release of a result file; HDAB reviews and authorises it; researcher downloads it. Before authorisation the download must be refused
+- [x] Set `FRONTEND_HOST_PATH` for the engine and run the tool on the linked data (expect `.results.json` in the run folder)
+- [x] Researcher requests release of a result file; HDAB reviews and authorises it; researcher downloads it. Before authorisation the download must be refused
 - [ ] Schedule `scripts/ehds_expire.php` (permit and release expiry)
 
 **Functional improvements for the demo**
