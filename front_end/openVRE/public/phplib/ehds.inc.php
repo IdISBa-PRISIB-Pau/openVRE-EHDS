@@ -50,6 +50,20 @@ function ehdsNewId(string $prefix): string
     return $prefix . bin2hex(random_bytes(8));
 }
 
+/**
+ * File name safe to store and display. Unlike openVRE's cleanName(), it is UTF-8 aware, so accented letters
+ * (Á, Í, É...) are kept intact instead of being cut into invalid bytes.
+ */
+function ehdsCleanName(string $name): string
+{
+    if (!mb_check_encoding($name, 'UTF-8')) {
+        $name = mb_convert_encoding($name, 'UTF-8', 'ISO-8859-1');
+    }
+    $clean = preg_replace('/[\(\) \/\\\\,#@><$%&!?¿¡*\'"{}:;º ª]/u', '-', $name);
+
+    return $clean === null || $clean === '' ? 'file' : $clean;
+}
+
 function ehdsH($value): string
 {
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -240,7 +254,7 @@ function ehdsHolderUpload(array $input, array $files): array
             throw new UnexpectedValueException("File '{$upload['name']}' is empty.");
         }
 
-        $name = cleanName(basename($upload['name']));
+        $name = ehdsCleanName(basename($upload['name']));
         if ($name === '' || $name[0] === '.' || in_array($name, $known, true) || file_exists("$dir/$name")) {
             throw new UnexpectedValueException("Invalid or duplicated file name '$name'.");
         }
@@ -844,7 +858,7 @@ function ehdsRequestPermit(array $input, array $files = []): string
         $documents[] = [
             'kind' => $kind,
             'label' => EHDS_APPLICATION_DOC_KINDS[$kind],
-            'name' => cleanName(basename($upload['name'])),
+            'name' => ehdsCleanName(basename($upload['name'])),
             'stored' => $stored,
             'size' => filesize("$docDir/$stored"),
             'sha256' => hash_file('sha256', "$docDir/$stored"),
