@@ -234,6 +234,13 @@ function ehdsNormaliseUploads($filesEntry): array
         return [];
     }
 
+    // A single <input type="file" name="x"> gives scalars; name="x[]" gives arrays. Normalise to arrays.
+    if (!is_array($filesEntry['name'])) {
+        foreach (['name', 'tmp_name', 'error', 'size'] as $field) {
+            $filesEntry[$field] = [$filesEntry[$field] ?? null];
+        }
+    }
+
     $out = [];
     $names = (array) $filesEntry['name'];
     foreach ($names as $i => $name) {
