@@ -131,7 +131,15 @@ try {
             throw new UnexpectedValueException("Unknown operation.");
     }
 } catch (\Throwable $e) {
-    ehdsFlash('danger', $e->getMessage());
+    $message = $e->getMessage();
+    if (!($e instanceof UnexpectedValueException)) {
+        // unexpected failure: keep the details in the server log and show the type
+        error_log('EHDS ' . get_class($e) . ': ' . $message . ' in ' . $e->getFile() . ':' . $e->getLine() . "\n" . $e->getTraceAsString());
+        $message = 'Unexpected error (' . get_class($e) . ($message !== '' ? ': ' . $message : '') . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . ').';
+    } elseif ($message === '') {
+        $message = 'The operation failed.';
+    }
+    ehdsFlash('danger', $message);
 }
 
 redirect($GLOBALS['BASEURL'] . "ehds/$back.php");
