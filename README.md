@@ -103,6 +103,14 @@ Tested end to end so far: holder upload, HDAB dataset approval, researcher appli
 - [ ] Workflow diagram on the role pages: shipped; review wording and article references with a legal reviewer.
 - [ ] **Variable classification (Art. 60 dataset review).** When the holder uploads tabular data (CSV/TSV), the page reads the column headers and the holder classifies each column: direct identifier, quasi-identifier (age, postcode, dates), special-category data (health, genetic), other personal data, or non-personal, with an optional note (e.g. "already pseudonymised"). The HDAB sees the classification next to the files and can require a treatment per column (remove, pseudonymise, generalise or aggregate, target such as k-anonymity of at least 5). Decisions: approve as is, approve with required treatments, or send back to the holder. The holder re-uploads the treated file, the HDAB confirms, and researchers only see the treated version. Classification, requirements and decisions go to the audit log, and researchers see a summary ("N quasi-identifiers; treatments applied"). Out of scope for a first version: automatic detection of identifiers (a column-name hint such as `dni`, `birth_date` or `postcode` can be added later, with the holder staying in control).
 
+**Audit log: integrity, export and reports**
+The audit trail is the Mongo collection `ehds_audit` (timestamp, event, actor e-mail and internal ID, IP, context). Today the application only appends to it, but nothing in the database enforces that, there is no export, and the HDAB page shows only the last 50 entries.
+- [ ] **Export.** HDAB-only download of the log as CSV and JSON, filtered by date range, user, event type, dataset, permit or project. Each export is itself an audit event.
+- [ ] **Reports.** Generate reports from the log, for example per permit (who accessed what, tools launched, files released and when), per dataset, per user, and periodic summaries (permits issued, refused and expired; releases authorised and refused; average decision times). Output as PDF or HTML and CSV, with the period and a hash of the data they were generated from.
+- [ ] **Search and paging** in the HDAB view instead of the fixed last 50 entries.
+- [ ] **Tamper evidence.** A Mongo role that can only insert into `ehds_audit` (no update or delete), a hash chain (each entry stores the hash of the previous one) with a verification check, and shipping a copy to separate storage.
+- [ ] **Retention and backup.** Keep entries at least 1 year (Art. 73(1)(e)), with a documented backup and restore procedure.
+
 **Security hardening (secure processing environment, Art. 73)**
 Tool jobs run as Docker containers (`Tooljob.php`), and the current setup is not isolated enough for real health data:
 - [ ] The container mounts the user's **whole** data directory, so a job in one project can read and write the user's other projects. Mount only the active project's folder, with the dataset links read-only.
