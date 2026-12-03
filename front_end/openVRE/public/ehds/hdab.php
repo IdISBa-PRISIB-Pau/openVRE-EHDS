@@ -44,6 +44,11 @@ require __DIR__ . "/layout_top.inc.php";
 						<div class="well">
 							<h4><?php echo ehdsH($d['title']); ?> <small><?php echo ehdsH($d['holderOrg']); ?> · <?php echo ehdsH($d['holderUserId']); ?></small></h4>
 							<p><?php echo ehdsH($d['description']); ?></p>
+							<?php
+							$tables = ehdsDatasetTables($d);
+							$varMap = ehdsVariableMap($d);
+							$missing = ehdsUnclassified($d);
+							?>
 							<table class="table table-condensed">
 								<tr><th>File</th><th>Size</th><th>SHA-256</th></tr>
 								<?php foreach ($d['files'] as $f): ?>
@@ -54,9 +59,50 @@ require __DIR__ . "/layout_top.inc.php";
 								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
 								<input type="hidden" name="op" value="dataset_decide">
 								<input type="hidden" name="dataset_id" value="<?php echo ehdsH($d['_id']); ?>">
-								<div class="form-group"><label>How was the data prepared (pseudonymised / anonymised, Art. 57(1)(b))? Required to approve</label><textarea class="form-control" name="preparation" rows="2"></textarea></div>
-								<div class="form-group"><label>Note / justification (required to reject)</label><input type="text" class="form-control" name="note"></div>
-								<button class="btn green" type="submit" name="decision" value="approve">Approve and publish to catalogue</button>
+
+								<?php if ($tables): ?>
+									<h4>Variables and treatment</h4>
+									<?php if ($missing): ?>
+										<div class="alert alert-warning" style="background:#fcf8e3;border-color:#ebdca0;color:#6b5210">The holder has not classified <?php echo count($missing); ?> variable(s) yet (for example <?php echo ehdsH($missing[0]); ?>). Return the dataset to the holder, or wait for the classification, before approving or treating it.</div>
+									<?php endif; ?>
+									<p>Choose, per column, how the data is prepared before researchers get access (Art. 66: anonymised where the purpose allows it, pseudonymised otherwise). Direct identifiers must be removed or pseudonymised. <strong>Preview</strong> shows the effect on k-anonymity without changing anything.</p>
+									<?php foreach ($tables as $file => $columns): ?>
+										<h5><strong><?php echo ehdsH($file); ?></strong></h5>
+										<table class="table table-striped table-bordered table-condensed">
+											<thead><tr><th>Column</th><th>Class (holder)</th><th>Holder note</th><th>Treatment</th><th>Parameter</th></tr></thead>
+											<tbody>
+												<?php foreach ($columns as $column): ?>
+													<?php
+													$var = $varMap[$file][$column] ?? ['class' => '', 'note' => ''];
+													$suggest = $var['class'] === 'direct_identifier' ? 'drop' : 'none';
+													?>
+													<tr>
+														<td><code><?php echo ehdsH($column); ?></code></td>
+														<td><?php echo $var['class'] ? ehdsH(EHDS_VAR_CLASSES[$var['class']] ?? $var['class']) : '<em>not classified</em>'; ?></td>
+														<td><?php echo ehdsH($var['note']); ?></td>
+														<td>
+															<select class="form-control input-sm" name="treat[<?php echo ehdsH($file); ?>][<?php echo ehdsH($column); ?>]">
+																<?php foreach (EHDS_TREATMENT_METHODS as $method => $def): ?>
+																	<option value="<?php echo ehdsH($method); ?>"<?php echo $method === $suggest ? ' selected' : ''; ?>><?php echo ehdsH($def[0]); ?></option>
+																<?php endforeach; ?>
+															</select>
+														</td>
+														<td><input type="text" class="form-control input-sm" name="param[<?php echo ehdsH($file); ?>][<?php echo ehdsH($column); ?>]" placeholder="band width / year or month / characters / minimum count"></td>
+													</tr>
+												<?php endforeach; ?>
+											</tbody>
+										</table>
+									<?php endforeach; ?>
+								<?php endif; ?>
+
+								<div class="form-group"><label>How was the data prepared (pseudonymised / anonymised, Art. 57(1)(b))? Required to approve as is; filled in automatically when you treat the dataset here</label><textarea class="form-control" name="preparation" rows="2"></textarea></div>
+								<div class="form-group"><label>Note to the holder / justification (required to return or reject)</label><input type="text" class="form-control" name="note"></div>
+								<?php if ($tables): ?>
+									<button class="btn default" type="submit" name="decision" value="preview"><i class="fa fa-eye"></i> Preview treatment</button>
+									<button class="btn green" type="submit" name="decision" value="treat"><i class="fa fa-magic"></i> Apply treatment and publish</button>
+									<button class="btn blue btn-outline" type="submit" name="decision" value="return"><i class="fa fa-undo"></i> Return to holder with these treatments</button>
+								<?php endif; ?>
+								<button class="btn green btn-outline" type="submit" name="decision" value="approve">Approve as is</button>
 								<button class="btn red btn-outline" type="submit" name="decision" value="reject">Reject</button>
 							</form>
 						</div>
@@ -85,6 +131,7 @@ require __DIR__ . "/layout_top.inc.php";
 								<?php endforeach; ?>
 								<?php if (empty($p['documents'])): ?><em>none attached</em><?php endif; ?>
 							</p>
+							<?php if (!empty($p['ethicsNotRequired'])): ?><p><strong>Ethics assessment:</strong> the applicant states it is not required. Reason: <?php echo ehdsH($p['ethicsNotRequired']); ?></p><?php endif; ?>
 							<?php if (!empty($p['requestedUntil'])): ?><p><strong>Requested end date:</strong> <?php echo ehdsH($p['requestedUntil']); ?></p><?php endif; ?>
 							<form action="applib/ehdsAction.php" method="post">
 								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">

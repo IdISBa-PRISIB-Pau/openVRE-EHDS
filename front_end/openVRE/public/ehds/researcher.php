@@ -106,7 +106,7 @@ require __DIR__ . "/layout_top.inc.php";
 					<div class="form-group">
 						<label>Datasets *</label>
 						<?php foreach ($available as $d): ?>
-							<div style="margin:6px 0"><label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;margin:0;cursor:pointer"><input type="checkbox" name="dataset_ids[]" value="<?php echo ehdsH($d['_id']); ?>" style="position:static;margin:3px 0 0 0;flex:none"> <span><?php echo ehdsH($d['title']); ?> <small>(<?php echo ehdsH($d['holderOrg']); ?>)</small> <?php echo ehdsH($d['description']); ?></span></label></div>
+							<div style="margin:6px 0"><label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;margin:0;cursor:pointer"><input type="checkbox" name="dataset_ids[]" value="<?php echo ehdsH($d['_id']); ?>" style="position:static;margin:3px 0 0 0;flex:none"> <span><?php echo ehdsH($d['title']); ?> <small>(<?php echo ehdsH($d['holderOrg']); ?>)</small> <?php echo ehdsH($d['description']); ?><?php $sum = ehdsDatasetSummary($d); if ($sum !== ''): ?><br><small class="text-muted"><?php echo ehdsH($sum); ?></small><?php endif; ?></span></label></div>
 						<?php endforeach; ?>
 						<?php if (!$available): ?><p>No datasets are available yet.</p><?php endif; ?>
 					</div>
@@ -116,7 +116,11 @@ require __DIR__ . "/layout_top.inc.php";
 							<div class="form-group"><label>Research protocol * <small>(PDF, DOC, DOCX, ODT or TXT, max 20 MB)</small></label><input type="file" class="form-control" name="protocol" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
 						</div>
 						<div class="col-md-6">
-							<div class="form-group"><label>Ethics committee approval * <small>(same formats)</small></label><input type="file" class="form-control" name="ethics" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
+							<div class="form-group"><label>Ethics committee approval <small>(same formats; required where national law requires an ethics assessment)</small></label><input type="file" class="form-control" name="ethics" accept=".pdf,.doc,.docx,.odt,.txt"></div>
+							<div class="form-group">
+								<label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;margin:0;cursor:pointer"><input type="checkbox" name="ethics_not_required" value="1" style="position:static;margin:3px 0 0 0;flex:none"> <span>No ethics assessment is required for this project under national law</span></label>
+								<input type="text" class="form-control" name="ethics_reason" placeholder="Reason (required if the box is ticked)" style="margin-top:6px">
+							</div>
 						</div>
 					</div>
 					<div class="row">

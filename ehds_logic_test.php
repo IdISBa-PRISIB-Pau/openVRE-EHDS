@@ -300,6 +300,12 @@ namespace {
     ok($docs[0]['sha256'] === hash('sha256', 'protocol'), 'document hash recorded');
     throws(fn() => ehdsRequestPermit(['project_id' => 'P2ID', 'dataset_ids' => ['DS1'], 'purpose' => 'z'], []), 'documents required', 'Attach exactly one');
     throws(fn() => ehdsRequestPermit(['project_id' => 'P2ID', 'dataset_ids' => ['DS1'], 'purpose' => 'z'], ['protocol' => fakeUpload('p.exe'), 'ethics' => fakeUpload('e.pdf')]), 'document type checked', 'allowed file types');
+    throws(fn() => ehdsRequestPermit(['project_id' => 'P2ID', 'dataset_ids' => ['DS1'], 'purpose' => 'z'], ['protocol' => fakeUpload('p.pdf')]), 'ethics file needed unless waived', 'Attach exactly one');
+    throws(fn() => ehdsRequestPermit(['project_id' => 'P2ID', 'dataset_ids' => ['DS1'], 'purpose' => 'z', 'ethics_not_required' => '1', 'ethics_reason' => ' '], ['protocol' => fakeUpload('p.pdf')]), 'waiver needs a reason', 'Explain why');
+    $pidW = ehdsRequestPermit(['project_id' => 'P2ID', 'dataset_ids' => ['DS1'], 'purpose' => 'z', 'ethics_not_required' => '1', 'ethics_reason' => 'Anonymous registry data, no ethics review under national law'], ['protocol' => fakeUpload('p.pdf')]);
+    $pw = ehdsGetPermit($pidW);
+    ok(count($pw['documents']) === 1 && strpos($pw['ethicsNotRequired'], 'Anonymous') === 0, 'ethics waiver stored with its reason');
+    $GLOBALS['ehdsPermitsCol']->deleteOne(['_id' => $pidW]);
     throws(fn() => ehdsRequestPermit(['project_id' => 'P1ID', 'dataset_ids' => ['DS1'], 'purpose' => 'again'], fakeDocs()), 'one open permit per project', 'already');
     throws(fn() => ehdsAttachPermit($pid), 'cannot attach before approval', 'not active');
     ok(!ehdsIsControlledProject('__PROJ1', 'RES1'), 'not controlled while requested');
@@ -547,6 +553,56 @@ namespace {
     // HDAB can also approve a classified dataset as is
     ehdsDecideDataset('DS3', 'approve', 'fine', 'already pseudonymised by the holder');
     ok(ehdsGetDataset('DS3')['state'] === 'available', 'classified dataset can be approved as is');
+
+    // ---- 14 holder page fragment renders (new dataset in staging, returned dataset)
+    if (!function_exists('formatSize')) {
+        function formatSize($b) { return $b . ' B'; }
+    }
+    as_user('holder@x');
+    $mkStaged('DS4');
+    $mkStaged('DS5', 'returned');
+    ehdsClassifyDataset('DS4', ['class' => ['cohort.csv' => $classes]]);
+    $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => 'DS5'], ['$set' => ['decisionNote' => 'drop the names', 'requiredTreatments' => ['cohort.csv' => ['name' => ['method' => 'drop', 'param' => null]]]]]);
+    $datasets = ehdsListDatasets(['holderUserId' => 'holder@x']);
+    $stateLabels = ['staged' => 'Awaiting HDAB review', 'returned' => 'Returned by the HDAB', 'available' => 'Available'];
+    $_SESSION['ehds_csrf'] = 'tok';
+    ob_start();
+    $prevLevel = error_reporting(E_ALL);
+    require "$public/ehds/holder_variables.inc.php";
+    error_reporting($prevLevel);
+    $html = ob_get_clean();
+    ok(strpos($html, 'Returned by the HDAB') !== false && strpos($html, 'name removed') !== false && strpos($html, 'drop the names') !== false, 'returned dataset shows the HDAB note and required treatments');
+    ok(substr_count($html, 'name="class[cohort.csv][') === 10, 'one class selector per column (5 columns x 2 datasets)');
+    ok(strpos($html, 'value="dataset_resubmit"') !== false && substr_count($html, 'value="dataset_resubmit"') === 1, 'resubmit only for the returned dataset');
+    ok(strpos($html, 'value="direct_identifier" selected') !== false, 'saved classification preselected');
+    ok(strpos($html, '5 not classified') !== false && strpos($html, 'classified</span>') !== false, 'classification status labels');
+    ok(strpos($html, '<script') === false && strpos($html, 'Warning') === false, 'no warnings or scripts in the fragment');
+
+    // ---- 15 HDAB dataset review block renders
+    $src = file_get_contents("$public/ehds/hdab.php");
+    $a = strpos($src, '<?php if ($canDatasets): ?>');
+    $b = strpos($src, '<?php if ($canPermits): ?>');
+    ok($a !== false && $b !== false && $a < $b, 'found the HDAB dataset block');
+    as_user('hdab@x');
+    $mkStaged('DS6');
+    as_user('holder@x');
+    ehdsClassifyDataset('DS6', ['class' => ['cohort.csv' => $classes]]);
+    $mkStaged('DS7');
+    as_user('hdab@x');
+    $canDatasets = true;
+    $staged = [ehdsGetDataset('DS6'), ehdsGetDataset('DS7')];
+    $csrf = 'tok';
+    ob_start();
+    eval('?>' . substr($src, $a, $b - $a));
+    $html = ob_get_clean();
+    ok(substr_count($html, 'name="treat[cohort.csv][') === 10, 'a treatment selector per column for both datasets');
+    ok(substr_count($html, 'value="direct_identifier"') === 0 && substr_count($html, 'Direct identifier') >= 4, 'holder classes shown');
+    ok(strpos($html, 'has not classified 5 variable(s)') !== false, 'warning for the unclassified dataset');
+    ok(substr_count($html, 'value="drop" selected') === 2, 'drop suggested for the two direct identifiers of the classified dataset');
+    foreach (['preview', 'treat', 'return', 'approve', 'reject'] as $btn) {
+        ok(strpos($html, 'name="decision" value="' . $btn . '"') !== false, "button $btn present");
+    }
+    ok(strpos($html, 'Warning') === false && strpos($html, 'Notice') === false, 'no PHP warnings in the block');
 
     echo "$n checks, $fail failed\n";
     exec('rm -rf ' . escapeshellarg($base));

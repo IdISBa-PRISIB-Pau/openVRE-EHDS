@@ -41,11 +41,46 @@ try {
             ehdsFlash('success', "Dataset withdrawn.");
             break;
 
+        case 'dataset_classify':
+            $back = 'holder';
+            ehdsClassifyDataset((string) ($_POST['dataset_id'] ?? ''), $_POST);
+            ehdsFlash('success', "Variable classification saved.");
+            break;
+
+        case 'dataset_remove_file':
+            $back = 'holder';
+            ehdsRemoveDatasetFile((string) ($_POST['dataset_id'] ?? ''), (string) ($_POST['file'] ?? ''));
+            ehdsFlash('success', "File removed.");
+            break;
+
+        case 'dataset_resubmit':
+            $back = 'holder';
+            ehdsResubmitDataset((string) ($_POST['dataset_id'] ?? ''));
+            ehdsFlash('success', "Dataset resubmitted to the HDAB.");
+            break;
+
         // HDAB
         case 'dataset_decide':
             $back = 'hdab';
-            ehdsDecideDataset((string) ($_POST['dataset_id'] ?? ''), (string) ($_POST['decision'] ?? ''), sanitizeString($_POST['note'] ?? ''), (string) ($_POST['preparation'] ?? ''));
-            ehdsFlash('success', "Dataset decision saved.");
+            $decision = (string) ($_POST['decision'] ?? '');
+            $datasetId = (string) ($_POST['dataset_id'] ?? '');
+            if ($decision === 'preview' || $decision === 'treat') {
+                $reports = ehdsTreatDataset($datasetId, $_POST, $decision === 'treat', sanitizeString($_POST['note'] ?? ''));
+                foreach ($reports as $file => $r) {
+                    $kb = $r['kBefore']['k'] ?? null;
+                    $ka = $r['kAfter']['k'] ?? null;
+                    $line = "$file: {$r['rows']} rows; k-anonymity " . ($kb ?? 'n/a') . " -> " . ($ka ?? 'n/a')
+                        . "; rows in groups smaller than " . EHDS_DEFAULT_K . ": " . ($r['kBefore']['below_k_rows'] ?? 0) . " -> " . ($r['kAfter']['below_k_rows'] ?? 0)
+                        . ($r['dropped'] ? "; removed: " . implode(', ', $r['dropped']) : '');
+                    ehdsFlash($decision === 'treat' ? 'success' : 'info', ($decision === 'treat' ? "Published treated copy. " : "Preview, nothing changed. ") . $line);
+                }
+                if (!$reports) {
+                    ehdsFlash($decision === 'treat' ? 'success' : 'info', $decision === 'treat' ? "Dataset published." : "Nothing to treat in this dataset.");
+                }
+            } else {
+                ehdsDecideDataset($datasetId, $decision, sanitizeString($_POST['note'] ?? ''), (string) ($_POST['preparation'] ?? ''), $_POST);
+                ehdsFlash('success', "Dataset decision saved.");
+            }
             break;
 
         case 'permit_decide':

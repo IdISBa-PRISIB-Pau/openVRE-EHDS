@@ -750,10 +750,13 @@ const EHDS_APPLICATION_DOC_MAX = 20 * 1024 * 1024;
  * Validates the supporting documents of an access application (one file per kind, all required).
  * Returns [kind => upload]. Throws before anything is stored.
  */
-function ehdsValidateApplicationDocs(array $files): array
+function ehdsValidateApplicationDocs(array $files, bool $ethicsWaived = false): array
 {
     $out = [];
     foreach (EHDS_APPLICATION_DOC_KINDS as $kind => $label) {
+        if ($kind === 'ethics' && $ethicsWaived) {
+            continue;
+        }
         $uploads = ehdsNormaliseUploads($files[$kind] ?? null);
         if (count($uploads) !== 1) {
             throw new UnexpectedValueException("Attach exactly one file for: $label.");
@@ -802,7 +805,15 @@ function ehdsRequestPermit(array $input, array $files = []): string
         throw new UnexpectedValueException("A detailed purpose is required (Art. 68(10)(b)).");
     }
 
-    $docUploads = ehdsValidateApplicationDocs($files);
+    // Art. 67(2)(j): the ethics assessment is only needed where national law requires it
+    $ethicsWaiver = '';
+    if (!empty($input['ethics_not_required'])) {
+        $ethicsWaiver = sanitizeString($input['ethics_reason'] ?? '');
+        if ($ethicsWaiver === '') {
+            throw new UnexpectedValueException("Explain why no ethics assessment is required, or attach the ethics committee approval.");
+        }
+    }
+    $docUploads = ehdsValidateApplicationDocs($files, $ethicsWaiver !== '');
 
     $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
         'projectCode' => $projectCode,
@@ -851,6 +862,7 @@ function ehdsRequestPermit(array $input, array $files = []): string
         'datasetIds' => $datasetIds,
         'purpose' => $purpose,
         'documents' => $documents,
+        'ethicsNotRequired' => $ethicsWaiver !== '' ? $ethicsWaiver : null,
         'requestedUntil' => sanitizeString($input['requested_until'] ?? ''),
         'status' => 'requested',
         'allowedTools' => [],

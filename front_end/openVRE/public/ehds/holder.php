@@ -14,8 +14,8 @@ $ehdsRole = "holder";
 $dataTypes = ehdsListDataTypes();
 $fileFormats = ehdsListFileFormats();
 $datasets = ehdsListDatasets(['holderUserId' => $_SESSION['userId']]);
-$open = array_filter($datasets, fn($d) => $d['state'] === 'staged');
-$stateLabels = ['staged' => 'Awaiting HDAB review', 'available' => 'Available', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn'];
+$open = array_filter($datasets, fn($d) => in_array($d['state'], ['staged', 'returned'], true));
+$stateLabels = ['staged' => 'Awaiting HDAB review', 'returned' => 'Returned by the HDAB', 'available' => 'Available', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn'];
 
 require __DIR__ . "/layout_top.inc.php";
 
@@ -74,6 +74,8 @@ require __DIR__ . "/layout_top.inc.php";
 			</div>
 		</div>
 
+		<?php require __DIR__ . "/holder_variables.inc.php"; ?>
+
 		<div class="portlet light bordered">
 			<div class="portlet-title">
 				<div class="caption"><span class="caption-subject font-dark bold uppercase">My datasets</span></div>
@@ -91,7 +93,7 @@ require __DIR__ . "/layout_top.inc.php";
 								<td><?php echo ehdsH($stateLabels[$d['state']] ?? $d['state']); ?></td>
 								<td><?php echo ehdsH($d['decisionNote'] ?? ''); ?></td>
 								<td>
-									<?php if (in_array($d['state'], ['staged', 'available'], true)): ?>
+									<?php if (in_array($d['state'], ['staged', 'returned', 'available'], true)): ?>
 										<form action="applib/ehdsAction.php" method="post" style="display:inline">
 											<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
 											<input type="hidden" name="op" value="dataset_withdraw">
