@@ -13,8 +13,8 @@ $ehdsTitle = "Data holder";
 $ehdsRole = "holder";
 $dataTypes = ehdsListDataTypes();
 $fileFormats = ehdsListFileFormats();
-$datasets = ehdsListDatasets(['holderUserId' => $_SESSION['userId']]);
-$open = array_filter($datasets, fn($d) => in_array($d['state'], ['staged', 'returned'], true));
+$ehdsDatasets = ehdsListDatasets(['holderUserId' => $_SESSION['userId']]);
+$open = array_filter($ehdsDatasets, fn($d) => in_array($d['state'], ['staged', 'returned'], true));
 $stateLabels = ['staged' => 'Awaiting HDAB review', 'returned' => 'Returned by the HDAB', 'available' => 'Available', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn'];
 
 require __DIR__ . "/layout_top.inc.php";
@@ -86,7 +86,7 @@ require __DIR__ . "/layout_top.inc.php";
 						<tr><th>Title</th><th>Files</th><th>State</th><th>HDAB note</th><th></th></tr>
 					</thead>
 					<tbody>
-						<?php foreach ($datasets as $d): ?>
+						<?php foreach ($ehdsDatasets as $d): ?>
 							<tr>
 								<td><?php echo ehdsH($d['title']); ?></td>
 								<td><?php echo count($d['files']); ?></td>
@@ -104,7 +104,7 @@ require __DIR__ . "/layout_top.inc.php";
 								</td>
 							</tr>
 						<?php endforeach; ?>
-						<?php if (!$datasets): ?><tr><td colspan="5">No datasets yet.</td></tr><?php endif; ?>
+						<?php if (!$ehdsDatasets): ?><tr><td colspan="5">No datasets yet.</td></tr><?php endif; ?>
 					</tbody>
 				</table>
 			</div>

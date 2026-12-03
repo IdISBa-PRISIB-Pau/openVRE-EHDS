@@ -1,7 +1,7 @@
 <?php
 
-// Holder page: classify variables, handle datasets returned by the HDAB. Expects $datasets and $stateLabels.
-$ehdsOpenDatasets = array_filter($datasets, fn($d) => in_array($d['state'], ['staged', 'returned'], true));
+// Holder page: classify variables, handle datasets returned by the HDAB. Expects $ehdsDatasets and $stateLabels.
+$ehdsOpenDatasets = array_filter($ehdsDatasets, fn($d) => in_array($d['state'], ['staged', 'returned'], true));
 $ehdsCsrf = ehdsH(ehdsCsrfToken());
 
 foreach ($ehdsOpenDatasets as $d):
