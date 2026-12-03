@@ -580,8 +580,8 @@ namespace {
 
     // ---- 15 HDAB dataset review block renders
     $src = file_get_contents("$public/ehds/hdab.php");
-    $a = strpos($src, '<?php if ($canDatasets): ?>');
-    $b = strpos($src, '<?php if ($canPermits): ?>');
+    $a = strpos($src, "<?php if (\$canDatasets && \$ehdsView === 'datasets'): ?>");
+    $b = strpos($src, "<?php if (\$canPermits && \$ehdsView === 'permits'): ?>");
     ok($a !== false && $b !== false && $a < $b, 'found the HDAB dataset block');
     as_user('hdab@x');
     $mkStaged('DS6');
@@ -590,6 +590,7 @@ namespace {
     $mkStaged('DS7');
     as_user('hdab@x');
     $canDatasets = true;
+    $ehdsView = 'datasets';
     $staged = [ehdsGetDataset('DS6'), ehdsGetDataset('DS7')];
     $csrf = 'tok';
     ob_start();

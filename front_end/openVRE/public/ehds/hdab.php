@@ -28,13 +28,30 @@ foreach (ehdsListDatasets() as $d) {
 $toolList = $canPermits ? ehdsListTools() : [];
 $csrf = ehdsH(ehdsCsrfToken());
 
+// one section per page view (menu entries), default: the first one with something waiting
+$ehdsViews = [];
+foreach (ehdsHdabMenu() as $item) {
+	$ehdsViews[$item['view']] = $item;
+}
+$ehdsView = (string) ($_GET['v'] ?? '');
+if (!isset($ehdsViews[$ehdsView])) {
+	$ehdsView = array_key_first($ehdsViews) ?? 'audit';
+	foreach ($ehdsViews as $view => $item) {
+		if ($item['badge'] > 0) {
+			$ehdsView = $view;
+			break;
+		}
+	}
+}
+$ehdsTitle = $ehdsViews[$ehdsView]['label'] ?? $ehdsTitle;
+
 require __DIR__ . "/layout_top.inc.php";
 
 ?>
 <div class="row">
 	<div class="col-md-12">
 
-		<?php if ($canDatasets): ?>
+		<?php if ($canDatasets && $ehdsView === 'datasets'): ?>
 			<div class="portlet light bordered">
 				<div class="portlet-title">
 					<div class="caption"><span class="caption-subject font-dark bold uppercase">Datasets from data holders</span></div>
@@ -114,7 +131,7 @@ require __DIR__ . "/layout_top.inc.php";
 			</div>
 		<?php endif; ?>
 
-		<?php if ($canPermits): ?>
+		<?php if ($canPermits && $ehdsView === 'permits'): ?>
 			<div class="portlet light bordered">
 				<div class="portlet-title">
 					<div class="caption"><span class="caption-subject font-dark bold uppercase">Permit applications</span></div>
@@ -158,7 +175,16 @@ require __DIR__ . "/layout_top.inc.php";
 					<?php endforeach; ?>
 					<?php if (!$requested): ?><p>No applications awaiting a decision.</p><?php endif; ?>
 
-					<h4>Active permits</h4>
+				</div>
+			</div>
+		<?php endif; ?>
+
+		<?php if ($canPermits && $ehdsView === 'active'): ?>
+			<div class="portlet light bordered">
+				<div class="portlet-title">
+					<div class="caption"><span class="caption-subject font-dark bold uppercase">Active permits</span></div>
+				</div>
+				<div class="portlet-body">
 					<table class="table table-striped table-bordered">
 						<thead><tr><th>Project</th><th>PI</th><th>Datasets</th><th>Valid until</th><th>Tools</th><th></th></tr></thead>
 						<tbody>
@@ -187,7 +213,7 @@ require __DIR__ . "/layout_top.inc.php";
 			</div>
 		<?php endif; ?>
 
-		<?php if ($canReview): ?>
+		<?php if ($canReview && $ehdsView === 'releases'): ?>
 			<div class="portlet light bordered">
 				<div class="portlet-title">
 					<div class="caption"><span class="caption-subject font-dark bold uppercase">Result release requests</span></div>
@@ -224,6 +250,7 @@ require __DIR__ . "/layout_top.inc.php";
 			</div>
 		<?php endif; ?>
 
+		<?php if ($ehdsView === 'audit'): ?>
 		<div class="portlet light bordered">
 			<div class="portlet-title">
 				<div class="caption"><span class="caption-subject font-dark bold uppercase">Audit trail (latest 50)</span></div>
@@ -244,6 +271,7 @@ require __DIR__ . "/layout_top.inc.php";
 				</table>
 			</div>
 		</div>
+		<?php endif; ?>
 	</div>
 </div>
 <?php require __DIR__ . "/layout_bottom.inc.php";

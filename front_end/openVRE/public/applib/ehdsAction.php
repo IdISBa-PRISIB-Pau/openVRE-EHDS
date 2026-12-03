@@ -142,4 +142,5 @@ try {
     ehdsFlash('danger', $message);
 }
 
-redirect($GLOBALS['BASEURL'] . "ehds/$back.php");
+$backView = ['dataset_decide' => 'datasets', 'permit_decide' => 'permits', 'permit_revoke' => 'active', 'release_decide' => 'releases'][$op] ?? null;
+redirect($GLOBALS['BASEURL'] . "ehds/$back.php" . ($back === 'hdab' && $backView ? "?v=$backView" : ''));

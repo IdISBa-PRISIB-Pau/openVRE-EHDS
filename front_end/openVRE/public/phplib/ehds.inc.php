@@ -51,6 +51,36 @@ function ehdsNewId(string $prefix): string
 }
 
 /**
+ * HDAB menu entries the current user may use, with the number of items waiting in each.
+ * Returns key => ['label', 'href', 'view', 'badge'].
+ */
+function ehdsHdabMenu(): array
+{
+    $items = [];
+    if (ehdsCan(Permission::DecideDataset)) {
+        $items['hdab_datasets'] = ['label' => 'Datasets to review', 'view' => 'datasets',
+            'badge' => $GLOBALS['ehdsDatasetsCol']->countDocuments(['state' => 'staged'])];
+    }
+    if (ehdsCan(Permission::DecidePermit)) {
+        $items['hdab_permits'] = ['label' => 'Permit applications', 'view' => 'permits',
+            'badge' => $GLOBALS['ehdsPermitsCol']->countDocuments(['status' => 'requested'])];
+        $items['hdab_active'] = ['label' => 'Active permits', 'view' => 'active', 'badge' => 0];
+    }
+    if (ehdsCan(Permission::ReviewOutput)) {
+        $items['hdab_releases'] = ['label' => 'Result releases', 'view' => 'releases',
+            'badge' => $GLOBALS['ehdsOutputsCol']->countDocuments(['status' => 'pending'])];
+    }
+    if ($items) {
+        $items['hdab_audit'] = ['label' => 'Audit log', 'view' => 'audit', 'badge' => 0];
+    }
+    foreach ($items as &$item) {
+        $item['href'] = 'ehds/hdab.php?v=' . $item['view'];
+    }
+
+    return $items;
+}
+
+/**
  * File name safe to store and display. Unlike openVRE's cleanName(), it is UTF-8 aware, so accented letters
  * (Á, Í, É...) are kept intact instead of being cut into invalid bytes.
  */

@@ -244,7 +244,9 @@ $datasets = [];
 					$ehdsLinks['researcher'] = 'Permits & results';
 				}
 				if (ehdsCan(OpenVRE\Permission::DecideDataset) || ehdsCan(OpenVRE\Permission::DecidePermit) || ehdsCan(OpenVRE\Permission::ReviewOutput)) {
-					$ehdsLinks['hdab'] = 'Health data access body';
+					foreach (ehdsHdabMenu() as $ehdsKey => $ehdsItem) {
+            $ehdsLinks[$ehdsKey] = $ehdsItem;
+          }
 				}
 				?>
 				<?php if ($ehdsLinks): ?>
@@ -255,13 +257,19 @@ $datasets = [];
 							<span class="arrow <?php if ($currentSection == 'eh') { ?>open<?php } ?>"></span>
 						</a>
 						<ul class="sub-menu">
-							<?php foreach ($ehdsLinks as $page => $label): ?>
-								<li class="nav-item <?php if ($currentSubSection == $page) { ?>active open<?php } ?>">
-									<a href="ehds/<?php echo $page; ?>.php" class="nav-link">
-										<span class="title"><?php echo $label; ?></span>
-									</a>
-								</li>
-							<?php endforeach; ?>
+							<?php foreach ($ehdsLinks as $page => $item):
+                $ehdsLabel = is_array($item) ? $item['label'] : $item;
+                $ehdsHref = is_array($item) ? $item['href'] : "ehds/$page.php";
+                $ehdsBadge = is_array($item) ? (int) ($item['badge'] ?? 0) : 0;
+                $ehdsActive = is_array($item) ? ($currentSubSection == 'hdab' && ($ehdsView ?? '') === $item['view']) : ($currentSubSection == $page);
+                ?>
+                <li class="nav-item <?php if ($ehdsActive) { ?>active open<?php } ?>">
+                  <a href="<?php echo $ehdsHref; ?>" class="nav-link">
+                    <span class="title"><?php echo ehdsH($ehdsLabel); ?></span>
+                    <?php if ($ehdsBadge > 0): ?><span class="badge badge-danger"><?php echo $ehdsBadge; ?></span><?php endif; ?>
+                  </a>
+                </li>
+              <?php endforeach; ?>
 						</ul>
 					</li>
 				<?php endif; ?>
