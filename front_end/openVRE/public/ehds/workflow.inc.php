@@ -14,18 +14,19 @@ function ehdsWorkflowDiagram(string $role): void
 	// [lane, line1, line2, line3, article]
 	$steps = [
 		['holder',     'Upload dataset', 'to staging area', '', 'Art. 60'],
-		['hdab',       'Review and', 'approve dataset', '', 'Art. 60, 73(2)'],
-		['researcher', 'Apply for access:', 'purpose, protocol,', 'ethics approval', 'Art. 67'],
-		['hdab',       'Issue data permit', '(max 10 years,', 'allowed tools)', 'Art. 68'],
-		['researcher', 'Work on data in', 'secure environment', '(read-only)', 'Art. 73'],
+		['holder',     'Classify the', 'variables', '(identifiers...)', 'Art. 60'],
+		['hdab',       'Review variables;', 'anonymise or', 'pseudonymise', 'Art. 57(1)(b), 66'],
+		['researcher', 'Apply for access', 'protocol, ethics', 'approval', 'Art. 67'],
+		['hdab',       'Issue permit', '(max 10 years,', 'allowed tools)', 'Art. 68'],
+		['researcher', 'Work in the', 'secure', 'environment', 'Art. 73'],
 		['researcher', 'Request release', 'of results', '', 'Art. 73(2)'],
-		['hdab',       'Review results,', 'authorise release', '', 'Art. 73(2)'],
+		['hdab',       'Review and', 'authorise', 'release', 'Art. 73(2)'],
 		['researcher', 'Download', 'authorised', 'results', 'Art. 73(2)'],
 	];
 
 	$x0 = 100;
-	$stepW = 108;
-	$stepGap = 10;
+	$stepW = 102;
+	$stepGap = 8;
 	$boxH = 58;
 	$laneH = 90;
 
@@ -39,9 +40,9 @@ function ehdsWorkflowDiagram(string $role): void
 	?>
 	<details open style="margin-bottom:20px">
 		<summary style="cursor:pointer;font-weight:600;padding:6px 0;font-size:15px">How the EHDS workflow works</summary>
-		<svg viewBox="0 0 1050 330" width="100%" role="img" aria-labelledby="ehdsWfTitle ehdsWfDesc" style="max-width:1050px;display:block;font-family:'Open Sans',Arial,sans-serif">
+		<svg viewBox="0 0 1100 350" width="100%" role="img" aria-labelledby="ehdsWfTitle ehdsWfDesc" style="max-width:1050px;display:block;font-family:'Open Sans',Arial,sans-serif">
 			<title id="ehdsWfTitle">EHDS workflow</title>
-			<desc id="ehdsWfDesc">Eight steps across three roles: the data holder uploads a dataset, the HDAB approves it, the researcher applies for access, the HDAB issues a permit, the researcher works in the secure environment, requests release of results, the HDAB authorises the release and the researcher downloads the authorised results.</desc>
+			<desc id="ehdsWfDesc">Nine steps across three roles: the data holder uploads a dataset and classifies its variables, the HDAB reviews them and anonymises or pseudonymises the data, the researcher applies for access, the HDAB issues a permit, the researcher works in the secure environment and requests release of results, the HDAB authorises the release and the researcher downloads the authorised results. The HDAB can also return a dataset to the holder.</desc>
 			<defs>
 				<marker id="ehdsArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 					<path d="M0,0 L10,5 L0,10 z" fill="#555"/>
@@ -50,7 +51,7 @@ function ehdsWorkflowDiagram(string $role): void
 
 			<?php foreach ($lanes as $key => $lane):
 				$active = ($key === $role); ?>
-				<rect x="0" y="<?php echo $lane['y']; ?>" width="1050" height="<?php echo $laneH; ?>" rx="6" fill="<?php echo $lane['tint']; ?>" stroke="<?php echo $lane['color']; ?>" stroke-width="<?php echo $active ? 2 : 0.5; ?>"/>
+				<rect x="0" y="<?php echo $lane['y']; ?>" width="1100" height="<?php echo $laneH; ?>" rx="6" fill="<?php echo $lane['tint']; ?>" stroke="<?php echo $lane['color']; ?>" stroke-width="<?php echo $active ? 2 : 0.5; ?>"/>
 				<text x="12" y="<?php echo $lane['y'] + $laneH / 2 - ($active ? 4 : 0); ?>" font-size="13" font-weight="<?php echo $active ? 700 : 600; ?>" fill="<?php echo $lane['color']; ?>" dominant-baseline="middle"><?php echo ehdsH($lane['label']); ?></text>
 				<?php if ($active): ?>
 					<text x="12" y="<?php echo $lane['y'] + $laneH / 2 + 14; ?>" font-size="11" fill="<?php echo $lane['color']; ?>" dominant-baseline="middle">your steps</text>
@@ -87,7 +88,8 @@ function ehdsWorkflowDiagram(string $role): void
 				</g>
 			<?php endforeach; ?>
 
-			<text x="100" y="322" font-size="11" fill="#555">Nothing leaves the secure environment without HDAB authorisation. Every step is recorded in an audit log.</text>
+			<text x="100" y="322" font-size="11" fill="#555">The HDAB can also return a dataset to the holder with the treatments it requires; the holder corrects it and resubmits.</text>
+			<text x="100" y="340" font-size="11" fill="#555">Nothing leaves the secure environment without HDAB authorisation. Every step is recorded in an audit log.</text>
 		</svg>
 	</details>
 	<?php
