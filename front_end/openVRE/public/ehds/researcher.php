@@ -162,6 +162,10 @@ require __DIR__ . "/layout_top.inc.php";
 									}
 								}
 								$status = $r ? ($unchanged ? $r['status'] : 'changed since request') : '';
+									$imported = ehdsImportUnchanged($f);
+									if ($imported) {
+										$status = 'imported by you, unchanged: no release needed';
+									}
 								?>
 								<tr>
 									<td><input type="checkbox" name="file_ids[]" value="<?php echo ehdsH($f['_id']); ?>"></td>
@@ -169,7 +173,9 @@ require __DIR__ . "/layout_top.inc.php";
 									<td><?php echo ehdsH(formatSize((int) $f['size'])); ?></td>
 									<td><?php echo ehdsH($status); ?><?php if ($r && !empty($r['reviewComment'])): ?><br><small><?php echo ehdsH($r['reviewComment']); ?></small><?php endif; ?></td>
 									<td>
-										<?php if ($status === 'approved' && isset($r['releasedUntil']) && $r['releasedUntil']->toDateTime()->getTimestamp() > time()): ?>
+										<?php if ($imported): ?>
+												<a class="btn btn-xs green" href="workspace/workspace.php?op=downloadFile&fn=<?php echo urlencode($f['_id']); ?>"><i class="fa fa-download"></i> Download</a>
+											<?php elseif ($status === 'approved' && isset($r['releasedUntil']) && $r['releasedUntil']->toDateTime()->getTimestamp() > time()): ?>
 											<a class="btn btn-xs green" href="workspace/workspace.php?op=downloadFile&fn=<?php echo urlencode($f['_id']); ?>"><i class="fa fa-download"></i> Download</a>
 										<?php endif; ?>
 									</td>

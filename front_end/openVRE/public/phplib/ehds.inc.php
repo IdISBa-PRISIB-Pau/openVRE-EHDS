@@ -70,6 +70,9 @@ function ehdsHdabMenu(): array
         $items['hdab_releases'] = ['label' => 'Result releases', 'view' => 'releases',
             'badge' => $GLOBALS['ehdsOutputsCol']->countDocuments(['status' => 'pending'])];
     }
+    if (ehdsCan(Permission::ReviewOutput)) {
+        $items['hdab_imports'] = ['label' => 'Imported files', 'view' => 'imports', 'badge' => 0];
+    }
     if ($items) {
         $items['hdab_audit'] = ['label' => 'Audit log', 'view' => 'audit', 'badge' => 0];
     }
@@ -1351,6 +1354,95 @@ function ehdsProjectCodeFromPath(string $path): ?string
 }
 
 /**
+ * Files the researcher imported themselves (uploaded from outside, e.g. dictionaries or code mappings) are
+ * recorded with size, modification time and sha256. While unchanged they are the researcher's own material and
+ * need no release; once anything modifies them they become controlled like any output.
+ */
+function ehdsRecordImport(?string $fileId): void
+{
+    if (!$fileId) {
+        return;
+    }
+    $file = $GLOBALS['filesCol']->findOne(['_id' => $fileId]);
+    if (!$file || ($file['type'] ?? 'file') === 'dir' || !empty($file['ehds_dataset'])) {
+        return;
+    }
+    $abs = ehdsUserDataRoot() . '/' . $file['path'];
+    clearstatcache(true, $abs);
+    if (!is_file($abs)) {
+        return;
+    }
+    $GLOBALS['filesCol']->updateOne(['_id' => $fileId], ['$set' => ['ehds_import' => [
+        'size' => filesize($abs),
+        'mtime' => filemtime($abs),
+        'sha256' => hash_file('sha256', $abs),
+        'at' => new UTCDateTime(),
+        'by' => $_SESSION['userId'] ?? null,
+    ]]]);
+    if (ehdsIsControlledProject($file['project'] ?? null, $file['owner'] ?? null)) {
+        ehdsAudit('import.recorded', ['fileId' => $fileId, 'name' => basename($file['path']), 'sha256' => hash_file('sha256', $abs)]);
+    }
+}
+
+/** True when the file was imported by the researcher and has not changed since. */
+function ehdsImportUnchanged(array $file): bool
+{
+    $import = $file['ehds_import'] ?? null;
+    if (!$import || ehdsIsDatasetFile($file)) {
+        return false;
+    }
+    $abs = ehdsUserDataRoot() . '/' . $file['path'];
+    clearstatcache(true, $abs);
+
+    return is_file($abs)
+        && filesize($abs) === (int) $import['size']
+        && filemtime($abs) === (int) $import['mtime']
+        && hash_equals((string) $import['sha256'], hash_file('sha256', $abs));
+}
+
+/** Imported files in permit-bound projects, for the HDAB: [file docs with 'unchanged' flag]. */
+function ehdsListImports(): array
+{
+    $out = [];
+    foreach ($GLOBALS['filesCol']->find(['ehds_import' => ['$exists' => true]], ['sort' => ['ehds_import.at' => -1], 'limit' => 500]) as $file) {
+        if (!ehdsIsControlledProject($file['project'] ?? null, $file['owner'] ?? null)) {
+            continue;
+        }
+        $file['unchanged'] = ehdsImportUnchanged($file);
+        $out[] = $file;
+    }
+
+    return $out;
+}
+
+/** HDAB downloads an imported file for review (audited, always as attachment). */
+function ehdsStreamImportForReview(string $fileId): void
+{
+    ehdsRequire(Permission::ReviewOutput);
+
+    $file = $GLOBALS['filesCol']->findOne(['_id' => $fileId, 'ehds_import' => ['$exists' => true]]);
+    if (!$file) {
+        throw new UnexpectedValueException("Imported file not found.");
+    }
+    $abs = realpath(ehdsUserDataRoot() . '/' . $file['path']);
+    $root = realpath(ehdsUserDataRoot());
+    if (!$abs || !$root || strpos($abs, $root . DIRECTORY_SEPARATOR) !== 0 || !is_file($abs)) {
+        throw new UnexpectedValueException("File not available.");
+    }
+    ehdsAudit('import.review_read', ['fileId' => $fileId, 'name' => basename($file['path']), 'unchanged' => ehdsImportUnchanged($file)]);
+
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/octet-stream');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', basename($file['path'])) . '"');
+    header('Content-Length: ' . filesize($abs));
+    readfile($abs);
+    exit(0);
+}
+
+/**
  * Blocks any transfer of a controlled file to the researcher unless the HDAB released it
  * and it is unchanged since. Non-controlled files are not affected.
  */
@@ -1381,6 +1473,11 @@ function ehdsAssertCanEgress(array $file, string $action = 'download'): void
     clearstatcache(true, $abs);
     if (!is_file($abs)) {
         $deny("file not found.");
+    }
+
+    if (ehdsImportUnchanged($file)) {
+        ehdsAudit('egress.allowed', ['fileId' => $file['_id'], 'action' => $action, 'basis' => 'imported, unchanged']);
+        return;
     }
 
     $release = $GLOBALS['ehdsOutputsCol']->findOne([

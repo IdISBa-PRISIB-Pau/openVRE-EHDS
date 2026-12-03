@@ -20,6 +20,7 @@ $staged = $canDatasets ? ehdsListDatasets(['state' => 'staged']) : [];
 $requested = $canPermits ? ehdsListPermits(['status' => 'requested']) : [];
 $active = $canPermits ? array_filter(ehdsListPermits(['status' => 'approved']), 'ehdsPermitIsActive') : [];
 $pending = $canReview ? ehdsListReleases(['status' => 'pending']) : [];
+$imports = $canReview ? ehdsListImports() : [];
 $audit = iterator_to_array($GLOBALS['ehdsAuditCol']->find([], ['sort' => ['ts' => -1], 'limit' => 50]), false);
 $datasetTitles = [];
 foreach (ehdsListDatasets() as $d) {
@@ -246,6 +247,35 @@ require __DIR__ . "/layout_top.inc.php";
 						</div>
 					<?php endforeach; ?>
 					<?php if (!$pending): ?><p>No release requests awaiting review.</p><?php endif; ?>
+				</div>
+			</div>
+		<?php endif; ?>
+
+		<?php if ($canReview && $ehdsView === 'imports'): ?>
+			<div class="portlet light bordered">
+				<div class="portlet-title">
+					<div class="caption"><span class="caption-subject font-dark bold uppercase">Files imported by researchers</span></div>
+				</div>
+				<div class="portlet-body">
+					<p>Files researchers uploaded into permit-bound projects (for example dictionaries or code mappings). While a file is unchanged since the import, the researcher can use and download it freely. As soon as it is modified, it is treated like any result and needs your release. Download a file to check that it contains no personal data; the content is compared by its SHA-256.</p>
+					<table class="table table-striped table-bordered">
+						<thead><tr><th>Project</th><th>Researcher</th><th>File</th><th>Size</th><th>Imported</th><th>SHA-256</th><th>Now</th><th></th></tr></thead>
+						<tbody>
+							<?php foreach ($imports as $f): ?>
+								<tr>
+									<td><?php echo ehdsH($f['project'] ?? ''); ?></td>
+									<td><?php echo ehdsH($f['ehds_import']['by'] ?? ''); ?></td>
+									<td><?php echo ehdsH(basename($f['path'])); ?></td>
+									<td><?php echo ehdsH(formatSize((int) $f['ehds_import']['size'])); ?></td>
+									<td><?php echo ehdsH(ehdsDate($f['ehds_import']['at'] ?? '')); ?></td>
+									<td><small><code><?php echo ehdsH(substr((string) $f['ehds_import']['sha256'], 0, 16)); ?>&hellip;</code></small></td>
+									<td><?php echo $f['unchanged'] ? 'unchanged: free to use' : '<strong>modified: needs release</strong>'; ?></td>
+									<td><a class="btn btn-xs default" href="applib/ehdsAction.php?op=import_file&file=<?php echo urlencode($f['_id']); ?>"><i class="fa fa-download"></i> Review</a></td>
+								</tr>
+							<?php endforeach; ?>
+							<?php if (!$imports): ?><tr><td colspan="8">No imported files in permit-bound projects.</td></tr><?php endif; ?>
+						</tbody>
+					</table>
 				</div>
 			</div>
 		<?php endif; ?>

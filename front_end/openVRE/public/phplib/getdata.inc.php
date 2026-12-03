@@ -102,6 +102,7 @@ function getData_fromLocal(User $user)
 
     $fileBasename = basename($filePath);
     $fileId = uploadGSFileBNS($user->getActiveProject(), "$localWorkingDir/$fileBasename", $filePath, $insertData, $metaData);
+    ehdsRecordImport($fileId);
     getDataLogger()->info("File $fileBasename uploaded");
 
     print $fileId;
@@ -357,6 +358,7 @@ function getData_fromTXT(User $user)
     ];
 
     $fileId = uploadGSFileBNS($user->getActiveProject(), "$localWorkingDir/$fileBasename", $filePath, $insertData, $metaData);
+    ehdsRecordImport($fileId);
     getDataLogger()->info("File '" . $fileBasename . "' uploaded");
 
     return $fileId;
@@ -636,7 +638,9 @@ function getData_fromRemote(User $user, Site $source, array $files): array
             $metaData['remote_meta'] = $file['meta'];
         }
 
-        $uploadedFileIds[] = uploadGSFileBNS($user->getActiveProject(), "$localWorkingDir/$fileName", $remotePath, $insertData, $metaData);
+        $importedId = uploadGSFileBNS($user->getActiveProject(), "$localWorkingDir/$fileName", $remotePath, $insertData, $metaData);
+        ehdsRecordImport($importedId);
+        $uploadedFileIds[] = $importedId;
         getDataLogger()->info("File $fileName imported from {$source->value}");
     }
 

@@ -10,6 +10,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'rev
     exit;
 }
 
+// HDAB reviewer downloads a file the researcher imported (audited, read-only, always as attachment)
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'import_file') {
+    ehdsStreamImportForReview((string) ($_GET['file'] ?? ''));
+    exit;
+}
+
 // HDAB reviewer downloads a supporting document of a permit application (audited, attachment)
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'permit_doc') {
     ehdsStreamApplicationDoc((string) ($_GET['permit'] ?? ''), (string) ($_GET['kind'] ?? ''));

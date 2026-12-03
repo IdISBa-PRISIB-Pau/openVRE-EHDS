@@ -61,6 +61,9 @@ namespace {
                                 }
                                 if (!$ok) return false;
                                 break;
+                            case '$exists':
+                                if (($v !== null) !== (bool) $arg) return false;
+                                break;
                             case '$not':
                                 break; // regex filters are only used by the page
                             default:
@@ -396,6 +399,46 @@ namespace {
     $GLOBALS['ehdsOutputsCol']->docs[$rid]['releasedUntil'] = new UTCDateTime((time() - 10) * 1000);
     throws(fn() => ehdsAssertCanEgress($res), 'expired release blocked', 'authorisation');
     $GLOBALS['ehdsOutputsCol']->docs[$rid]['releasedUntil'] = new UTCDateTime((time() + 1000) * 1000);
+
+    // researcher-imported files: free while unchanged, controlled once modified
+    $impPath = "$base/userdata/RES1/__PROJ1/dict/icd.csv";
+    mkdir(dirname($impPath), 0775, true);
+    file_put_contents($impPath, "code,label\nI10,Hypertension\n");
+    $GLOBALS['filesCol']->insertOne(['_id' => 'I1', 'owner' => 'RES1', 'type' => 'file', 'project' => '__PROJ1', 'path' => 'RES1/__PROJ1/dict/icd.csv', 'size' => filesize($impPath)]);
+    ehdsRecordImport('I1');
+    $imp = getGSFile_fromId('I1');
+    ok(!empty($imp['ehds_import']['sha256']), 'import recorded with a hash');
+    ehdsAssertCanEgress($imp);
+    ehdsAssertCanView($imp);
+    ok(ehdsImportUnchanged($imp), 'unchanged import is free to download and view');
+    file_put_contents($impPath, "code,label\nI10,Hypertension\nP1,Patient record 42\n");
+    clearstatcache();
+    throws(fn() => ehdsAssertCanEgress($imp), 'modified import needs release', 'authorisation');
+    // same size and mtime but different content: the hash still catches it
+    $orig = "code,label\nI10,Hypertension\n";
+    $altered = str_replace('Hypertension', 'Hypertensiox', $orig);
+    file_put_contents($impPath, $orig);
+    clearstatcache();
+    $GLOBALS['filesCol']->docs['I1']['ehds_import']['size'] = strlen($orig);
+    $GLOBALS['filesCol']->docs['I1']['ehds_import']['mtime'] = filemtime($impPath);
+    $GLOBALS['filesCol']->docs['I1']['ehds_import']['sha256'] = hash('sha256', $orig);
+    $mt = filemtime($impPath);
+    file_put_contents($impPath, $altered);
+    touch($impPath, $mt);
+    clearstatcache();
+    throws(fn() => ehdsAssertCanEgress(getGSFile_fromId('I1')), 'same size and mtime but altered content is caught', 'authorisation');
+    file_put_contents($impPath, $orig);
+    touch($impPath, $mt);
+    clearstatcache();
+    ehdsAssertCanEgress(getGSFile_fromId('I1'));
+    ok(true, 'restoring the exact imported content frees it again');
+    as_user('hdab@x');
+    $listed = ehdsListImports();
+    ok(count($listed) === 1 && $listed[0]['unchanged'] === true, 'HDAB lists the import and its state');
+    as_user('res@x');
+    $GLOBALS['filesCol']->insertOne(['_id' => 'DIR1', 'owner' => 'RES1', 'type' => 'dir', 'project' => '__PROJ1', 'path' => 'RES1/__PROJ1/dict']);
+    ehdsRecordImport('DIR1');
+    ok(empty($GLOBALS['filesCol']->docs['DIR1']['ehds_import']), 'directories are not recorded as imports');
 
     // directories and unregistered files
     throws(fn() => ehdsAssertCanEgress(['_id' => 'D1', 'type' => 'dir', 'project' => '__PROJ1', 'owner' => 'RES1']), 'directories blocked', 'directories');
