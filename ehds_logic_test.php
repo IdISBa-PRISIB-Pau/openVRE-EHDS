@@ -563,7 +563,7 @@ namespace {
     $mkStaged('DS5', 'returned');
     ehdsClassifyDataset('DS4', ['class' => ['cohort.csv' => $classes]]);
     $GLOBALS['ehdsDatasetsCol']->updateOne(['_id' => 'DS5'], ['$set' => ['decisionNote' => 'drop the names', 'requiredTreatments' => ['cohort.csv' => ['name' => ['method' => 'drop', 'param' => null]]]]]);
-    $datasets = ehdsListDatasets(['holderUserId' => 'holder@x']);
+    $ehdsDatasets = ehdsListDatasets(['holderUserId' => 'holder@x']);
     $stateLabels = ['staged' => 'Awaiting HDAB review', 'returned' => 'Returned by the HDAB', 'available' => 'Available'];
     $_SESSION['ehds_csrf'] = 'tok';
     ob_start();

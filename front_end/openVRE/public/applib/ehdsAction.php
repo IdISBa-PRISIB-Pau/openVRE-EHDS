@@ -64,6 +64,13 @@ try {
             $back = 'hdab';
             $decision = (string) ($_POST['decision'] ?? '');
             $datasetId = (string) ($_POST['dataset_id'] ?? '');
+            // keep what the HDAB entered, so a preview or an error does not wipe the form
+            $_SESSION['ehds_draft'][$datasetId] = [
+                'treat' => (array) ($_POST['treat'] ?? []),
+                'param' => (array) ($_POST['param'] ?? []),
+                'preparation' => (string) ($_POST['preparation'] ?? ''),
+                'note' => (string) ($_POST['note'] ?? ''),
+            ];
             if ($decision === 'preview' || $decision === 'treat') {
                 $reports = ehdsTreatDataset($datasetId, $_POST, $decision === 'treat', sanitizeString($_POST['note'] ?? ''));
                 foreach ($reports as $file => $r) {
@@ -80,6 +87,9 @@ try {
             } else {
                 ehdsDecideDataset($datasetId, $decision, sanitizeString($_POST['note'] ?? ''), (string) ($_POST['preparation'] ?? ''), $_POST);
                 ehdsFlash('success', "Dataset decision saved.");
+            }
+            if ($decision !== 'preview') {
+                unset($_SESSION['ehds_draft'][$datasetId]);
             }
             break;
 

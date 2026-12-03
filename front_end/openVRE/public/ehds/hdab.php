@@ -74,7 +74,9 @@ require __DIR__ . "/layout_top.inc.php";
 												<?php foreach ($columns as $column): ?>
 													<?php
 													$var = $varMap[$file][$column] ?? ['class' => '', 'note' => ''];
-													$suggest = $var['class'] === 'direct_identifier' ? 'drop' : 'none';
+													$draft = $_SESSION['ehds_draft'][$d['_id']] ?? [];
+													$suggest = $draft['treat'][$file][$column] ?? ($var['class'] === 'direct_identifier' ? 'drop' : 'none');
+													$paramValue = $draft['param'][$file][$column] ?? '';
 													?>
 													<tr>
 														<td><code><?php echo ehdsH($column); ?></code></td>
@@ -87,7 +89,7 @@ require __DIR__ . "/layout_top.inc.php";
 																<?php endforeach; ?>
 															</select>
 														</td>
-														<td><input type="text" class="form-control input-sm" name="param[<?php echo ehdsH($file); ?>][<?php echo ehdsH($column); ?>]" placeholder="band width / year or month / characters / minimum count"></td>
+														<td><input type="text" class="form-control input-sm" name="param[<?php echo ehdsH($file); ?>][<?php echo ehdsH($column); ?>]" value="<?php echo ehdsH(is_scalar($paramValue) ? (string) $paramValue : ''); ?>" placeholder="band width / year or month / characters / minimum count"></td>
 													</tr>
 												<?php endforeach; ?>
 											</tbody>
@@ -95,8 +97,8 @@ require __DIR__ . "/layout_top.inc.php";
 									<?php endforeach; ?>
 								<?php endif; ?>
 
-								<div class="form-group"><label>How was the data prepared (pseudonymised / anonymised, Art. 57(1)(b))? Required to approve as is; filled in automatically when you treat the dataset here</label><textarea class="form-control" name="preparation" rows="2"></textarea></div>
-								<div class="form-group"><label>Note to the holder / justification (required to return or reject)</label><input type="text" class="form-control" name="note"></div>
+								<div class="form-group"><label>How was the data prepared (pseudonymised / anonymised, Art. 57(1)(b))? Required to approve as is; filled in automatically when you treat the dataset here</label><textarea class="form-control" name="preparation" rows="2"><?php echo ehdsH($_SESSION['ehds_draft'][$d['_id']]['preparation'] ?? ''); ?></textarea></div>
+								<div class="form-group"><label>Note to the holder / justification (required to return or reject)</label><input type="text" class="form-control" name="note" value="<?php echo ehdsH($_SESSION['ehds_draft'][$d['_id']]['note'] ?? ''); ?>"></div>
 								<?php if ($tables): ?>
 									<button class="btn default" type="submit" name="decision" value="preview"><i class="fa fa-eye"></i> Preview treatment</button>
 									<button class="btn green" type="submit" name="decision" value="treat"><i class="fa fa-magic"></i> Apply treatment and publish</button>
