@@ -29,7 +29,7 @@ if (file_exists($avatarImg)) {
         <!-- BEGIN LOGO -->
         <div class="page-logo">
             <a href="workspace/">
-                <img src="assets/layouts/layout/img/VRE_blue.svg" alt="logo" class="logo-default" style="width:45%" />
+                <img src="assets/layouts/layout/img/org_logo.svg" alt="logo" class="logo-default" style="width:auto;max-width:92%;max-height:54px" />
             </a>
             <div class="menu-toggler sidebar-toggler">
                 <span></span>
