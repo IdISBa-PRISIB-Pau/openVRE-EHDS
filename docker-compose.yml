@@ -52,6 +52,7 @@ services:
       KC_HOSTNAME: ${KEYCLOAK_SERVER}
       KEYCLOAK_SECRET: ${KEYCLOAK_SECRET}
     volumes:
+      - keycloak_data:/opt/keycloak/data
       - ${KEYCLOAK_REALMS_DIR}:${KEYCLOAK_IMPORT_DIR}:ro
     command: ["start-dev", "--import-realm"]
     ports:
@@ -146,6 +147,8 @@ services:
 volumes:
   mongo_data:
     name: ${MONGO_VOLUME}
+  keycloak_data:
+    name: keycloak_data
 
 networks:
   net_vre:

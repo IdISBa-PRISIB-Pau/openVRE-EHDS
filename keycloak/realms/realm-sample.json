@@ -523,6 +523,44 @@
       }
     ]
   },
+  "users": [
+    {
+      "username": "holder",
+      "email": "holder@ehds.test",
+      "firstName": "Data",
+      "lastName": "Holder",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        { "type": "password", "value": "ehds-demo", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-project", "ehds-data-holder"]
+    },
+    {
+      "username": "hdab",
+      "email": "hdab@ehds.test",
+      "firstName": "HDAB",
+      "lastName": "Officer",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        { "type": "password", "value": "ehds-demo", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-project", "ehds-hdab"]
+    },
+    {
+      "username": "researcher",
+      "email": "researcher@ehds.test",
+      "firstName": "Research",
+      "lastName": "User",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        { "type": "password", "value": "ehds-demo", "temporary": false }
+      ],
+      "realmRoles": ["default-roles-project", "ehds-data-user"]
+    }
+  ],
   "clients": [
     {
       "id": "5aed539f-33d2-4476-9e1d-3f6d5090a5b7",
