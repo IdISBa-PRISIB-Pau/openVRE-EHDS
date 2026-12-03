@@ -1,0 +1,5 @@
+# Scripts that run inside Linux containers must keep LF line endings,
+# also when checked out on Windows (CRLF breaks them, e.g. bao-server).
+*.sh   text eol=lf
+*.lua  text eol=lf
+Dockerfile* text eol=lf

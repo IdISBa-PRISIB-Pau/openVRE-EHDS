@@ -63,6 +63,25 @@ Prefix `docker exec` commands with `MSYS_NO_PATHCONV=1` in Git Bash, otherwise p
 | No EHDS menu / roles missing | Mongo volume predates the patch; see step 5 |
 | Huge logo or unstyled EHDS pages | Page name missing from the layout whitelist in `htmlib/header.inc.php` (`holder`, `hdab`, `researcher` must be listed) |
 
+### Deploying on another machine (for example a Linux server)
+
+Everything in the stack is portable except a few values in `.env` that describe the machine. Checklist:
+
+1. **Clone** the repository (`.gitattributes` keeps shell scripts LF on any OS), copy `.env.sample` to `.env` and `globals.inc.php.sample` to `globals.inc.php`.
+2. **`FRONTEND_HOST_PATH`**: the repository path as the Docker engine sees it (see the comments in `.env.sample`). Linux: the real absolute path, e.g. `/opt/openVRE-EHDS`. Docker Desktop on Windows: `/run/desktop/mnt/host/<drive>/<path>`. Check it before launching any tool:
+   ```bash
+   docker run --rm -v "$FRONTEND_HOST_PATH/shared_data":/x alpine ls /x
+   ```
+   It must list `userdata` and the other shared folders; an empty or failing listing means the path is wrong, and tool containers would see empty folders.
+3. **`UID`, `GID`, `DOCKER_GROUP`**: the user that owns `shared_data` (1000 by default) and the numeric id of the `docker` group (`getent group docker | cut -d: -f3` on Linux).
+4. **`SERVER_DOMAIN` and `KEYCLOAK_SERVER`**: use the real host name or IP of the machine. `KEYCLOAK_SERVER` must be reachable by both the browser and the containers. `host.docker.internal` is only for a single-machine Docker Desktop demo.
+5. **Start:** `docker compose up -d --build` (`COMPOSE_PROFILES=local_auth` in `.env` includes the local Keycloak).
+6. **Build the tool images:** `bash scripts/build_tools.sh`. Tool images are not pulled from a registry.
+7. **Accounts:** a fresh Keycloak volume imports three demo users (`holder@ehds.test`, `hdab@ehds.test`, `researcher@ehds.test`, password `ehds-demo`). Change or remove them anywhere outside a demo.
+8. **Existing Mongo volume** from an older version: run `mongodb/migrations/ehds-roles.js` (see above). A fresh volume needs nothing.
+9. **One filesystem:** `shared_data` must be a single local filesystem (datasets are linked into projects with hard links). A network share may refuse them.
+10. **Smoke check:** `docker ps` shows five containers, you can log in as each role, `docker images` lists `mock_tool:latest`, and a `mock_tool` run produces a `run000` folder with `.results.json`.
+
 ### Status
 
 Tested end to end so far: holder upload, HDAB dataset approval, researcher application (with documents). Still to test: permit issue and project attach (hard links across the Windows bind mount), running a tool, release request and authorised download.
@@ -72,7 +91,8 @@ Tested end to end so far: holder upload, HDAB dataset approval, researcher appli
 **Finish the smoke test** (in this order)
 - [ ] HDAB issues the permit (allowed tool `mock_tool`) and downloads the application documents
 - [ ] Researcher opens the datasets in the project ("Open datasets in project"): check that hard links work across the Windows bind mount
-- [ ] Check that the `mock_tool:latest` image exists locally, then run the tool on the linked data
+- [x] `mock_tool:latest` image built locally (`bash scripts/build_tools.sh`)
+- [ ] Set `FRONTEND_HOST_PATH` for the engine and run the tool on the linked data (expect `.results.json` in the run folder)
 - [ ] Researcher requests release of a result file; HDAB reviews and authorises it; researcher downloads it. Before authorisation the download must be refused
 - [ ] Schedule `scripts/ehds_expire.php` (permit and release expiry)
 
