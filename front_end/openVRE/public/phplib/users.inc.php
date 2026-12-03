@@ -232,6 +232,16 @@ function loadUserWithToken(User $user, $userInfo, $token)
     $_SESSION['userType'] = $user->getType();
     $_SESSION['internalUserId'] = $user->getInternalId();
 
+    // a session that ended inside a shared EHDS project must not carry it over
+    if (function_exists('ehdsResetContextAtLogin')) {
+        ehdsResetContextAtLogin();
+        $reset = getUserById($user->get_id());
+        if ($reset) {
+            $user->setActiveProject($reset->getActiveProject());
+            $user->setDataDir($reset->getDataDir());
+        }
+    }
+
     $_SESSION['allowedDatasetIds'] = [];
     if (isset($userInfo['ga4gh_passport_v1'])) {
         $gh4ghPassport = $userInfo['ga4gh_passport_v1'];

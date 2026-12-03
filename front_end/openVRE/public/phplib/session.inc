@@ -17,6 +17,11 @@ session_start();
 
 $_SESSION['VREtimeout'] = time();
 
+// inside a shared EHDS research project the session works as the project's owner account
+if (isset($_SESSION['ehds_ctx']) && function_exists('ehdsApplyContext')) {
+    ehdsApplyContext();
+}
+
 // mod_auth_openidc renews the access token on its own (OIDCRefreshAccessTokenBeforeExpiry);
 // keep the logged-in user's session copy in sync with the one it forwards
 $oidcAccessToken = $_SERVER['OIDC_access_token'] ?? null;

@@ -28,6 +28,14 @@ if (is_null($_REQUEST['op'])) {
 
 $user = getUserById($_SESSION['userId']);
 
+// inside a shared EHDS research project only the PI may edit it; nothing else is allowed
+try {
+    ehdsGuardProjectManagement((string) $_REQUEST['op'], $_REQUEST['pr_id'] ?? null);
+} catch (UnexpectedValueException $e) {
+    $_SESSION['errorData']['Error'][] = $e->getMessage();
+    redirect($GLOBALS['BASEURL'] . "workspace/");
+}
+
 $dataDir_ant      = $user->getDataDir();
 $dataDir_ant_name = getAttr_fromGSFileId($dataDir_ant, "name");
 

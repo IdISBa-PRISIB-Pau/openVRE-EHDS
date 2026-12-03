@@ -29,6 +29,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 
 $op = (string) ($_POST['op'] ?? '');
 $back = 'researcher';
+$redirectTo = null;
 
 try {
     ehdsCheckCsrf();
@@ -123,6 +124,16 @@ try {
             ehdsFlash('success', "Permit application $permitId submitted to the HDAB.");
             break;
 
+        case 'project_enter':
+            ehdsEnterProject((string) ($_POST['permit_id'] ?? ''));
+            $redirectTo = $GLOBALS['BASEURL'] . "workspace/";
+            break;
+
+        case 'project_leave':
+            ehdsLeaveProject('left by the user');
+            ehdsFlash('info', "You are back in your own workspace.");
+            break;
+
         case 'permit_attach':
             $linked = ehdsAttachPermit((string) ($_POST['permit_id'] ?? ''));
             ehdsFlash('success', "$linked dataset file(s) are now available read-only in your project under 'ehds'.");
@@ -149,4 +160,4 @@ try {
 }
 
 $backView = ['dataset_decide' => 'datasets', 'permit_decide' => 'permits', 'permit_revoke' => 'active', 'release_decide' => 'releases'][$op] ?? null;
-redirect($GLOBALS['BASEURL'] . "ehds/$back.php" . ($back === 'hdab' && $backView ? "?v=$backView" : ''));
+redirect($redirectTo ?? ($GLOBALS['BASEURL'] . "ehds/$back.php" . ($back === 'hdab' && $backView ? "?v=$backView" : '')));

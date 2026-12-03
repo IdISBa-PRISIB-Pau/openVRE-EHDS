@@ -34,10 +34,10 @@ require __DIR__ . "/../htmlib/header.inc.php";
 				<?php
 				foreach ($_SESSION['ehds_flash'] ?? [] as $flash) {
 					$ehdsAlertColors = [
-						'success' => 'background:#dff0d8;border-color:#c3e0b5;color:#2b542c',
-						'danger'  => 'background:#f2dede;border-color:#e4b9b9;color:#7a1f1f',
-						'warning' => 'background:#fcf8e3;border-color:#ebdca0;color:#6b5210',
-						'info'    => 'background:#d9edf7;border-color:#b5dcee;color:#1b4a63',
+						'success' => 'background:#dff0d8;border-color:#c3e0b5;color:#2b542c !important;font-weight:600',
+						'danger'  => 'background:#f2dede;border-color:#e4b9b9;color:#7a1f1f !important;font-weight:600',
+						'warning' => 'background:#fcf8e3;border-color:#ebdca0;color:#6b5210 !important;font-weight:600',
+						'info'    => 'background:#d9edf7;border-color:#b5dcee;color:#1b4a63 !important;font-weight:600',
 					];
 					$ehdsStyle = $ehdsAlertColors[$flash['type']] ?? $ehdsAlertColors['info'];
 					echo '<div class="alert alert-' . ehdsH($flash['type']) . '" style="' . $ehdsStyle . '">' . ehdsH($flash['msg']) . '</div>';

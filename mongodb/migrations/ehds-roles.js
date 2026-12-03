@@ -7,7 +7,7 @@ const roles = [
 ];
 roles.forEach(r => db.role_permissions.replaceOne({ _id: r._id }, r, { upsert: true }));
 
-["ehds_datasets", "ehds_permits", "ehds_output_requests", "ehds_audit"].forEach(c => {
+["ehds_datasets", "ehds_permits", "ehds_output_requests", "ehds_audit", "ehds_contexts"].forEach(c => {
   if (!db.getCollectionNames().includes(c)) db.createCollection(c);
 });
 db.ehds_permits.createIndex({ projectCode: 1, ownerInternalId: 1, status: 1 });

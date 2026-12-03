@@ -14,9 +14,10 @@ ehdsExpirePermits();
 $ehdsTitle = "Permits & results";
 $ehdsRole = "researcher";
 $internalId = $_SESSION['internalUserId'];
-$projects = getProjects_byOwner();
 $available = ehdsListDatasets(['state' => 'available']);
-$permits = ehdsListPermits(['ownerInternalId' => $internalId]);
+$myEmail = $_SESSION['userId'];
+$ctx = ehdsContext();
+$permits = ehdsListPermits(['authorisedUsers' => $myEmail]);
 $datasetTitles = [];
 foreach (ehdsListDatasets() as $d) {
 	$datasetTitles[$d['_id']] = $d['title'];
@@ -59,29 +60,42 @@ require __DIR__ . "/layout_top.inc.php";
 			<div class="portlet-body">
 				<table class="table table-striped table-bordered">
 					<thead>
-						<tr><th>Project</th><th>Datasets</th><th>Status</th><th>Valid until</th><th>HDAB decision</th><th></th></tr>
+						<tr><th>Project</th><th>Team</th><th>Datasets</th><th>Status</th><th>Valid until</th><th>HDAB decision</th><th></th></tr>
 					</thead>
 					<tbody>
 						<?php foreach ($permits as $p): ?>
 							<tr>
-								<td><?php echo ehdsH($p['projectName']); ?></td>
+								<td><?php echo ehdsH($p['projectName']); ?><?php if (ehdsIsSharedPermit($p)): ?><br><small>you are: <?php echo ehdsMemberRole($p, $myEmail) === EHDS_ROLE_PI ? 'principal investigator' : 'investigator'; ?></small><?php endif; ?></td>
+								<td><small><?php foreach ((array) $p['authorisedUsers'] as $member): ?><?php echo ehdsH($member); ?><?php echo $member === ($p['principalInvestigator'] ?? '') ? ' (PI)' : ''; ?><br><?php endforeach; ?></small></td>
 								<td><?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></td>
 								<td><?php echo ehdsH($p['status'] === 'approved' && !ehdsPermitIsActive($p) ? 'not active' : $p['status']); ?></td>
 								<td><?php echo ehdsH(ehdsDate($p['validTo'] ?? '')); ?></td>
 								<td><?php echo ehdsH($p['justification'] ?? ''); ?><?php if (!empty($p['conditions'])): ?><br><small>Conditions: <?php echo ehdsH($p['conditions']); ?></small><?php endif; ?></td>
 								<td>
-									<?php if (ehdsPermitIsActive($p)): ?>
-										<form action="applib/ehdsAction.php" method="post">
-											<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
-											<input type="hidden" name="op" value="permit_attach">
-											<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
-											<button class="btn btn-xs green" type="submit"><?php echo empty($p['attachedAt']) ? 'Open datasets in project' : 'Refresh links'; ?></button>
-										</form>
-									<?php endif; ?>
-								</td>
+										<?php if (ehdsPermitIsActive($p)): ?>
+											<?php $inThisProject = $ctx && $ctx['permitId'] === $p['_id']; ?>
+											<?php if (ehdsIsSharedPermit($p) && !$inThisProject): ?>
+												<form action="applib/ehdsAction.php" method="post">
+													<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+													<input type="hidden" name="op" value="project_enter">
+													<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
+													<button class="btn btn-xs blue" type="submit"><i class="fa fa-sign-in"></i> Open project</button>
+												</form>
+											<?php elseif ((!ehdsIsSharedPermit($p) && $p['ownerInternalId'] === $internalId) || (ehdsIsSharedPermit($p) && ehdsMemberRole($p, $myEmail) === EHDS_ROLE_PI)): ?>
+												<form action="applib/ehdsAction.php" method="post">
+													<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+													<input type="hidden" name="op" value="permit_attach">
+													<input type="hidden" name="permit_id" value="<?php echo ehdsH($p['_id']); ?>">
+													<button class="btn btn-xs green" type="submit"><?php echo empty($p['attachedAt']) ? 'Open datasets in project' : 'Refresh links'; ?></button>
+												</form>
+											<?php elseif (ehdsIsSharedPermit($p)): ?>
+												<small>you are inside the project</small>
+											<?php endif; ?>
+										<?php endif; ?>
+									</td>
 							</tr>
 						<?php endforeach; ?>
-						<?php if (!$permits): ?><tr><td colspan="6">No permit applications yet.</td></tr><?php endif; ?>
+						<?php if (!$permits): ?><tr><td colspan="7">No permit applications yet.</td></tr><?php endif; ?>
 					</tbody>
 				</table>
 			</div>
@@ -96,13 +110,11 @@ require __DIR__ . "/layout_top.inc.php";
 					<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
 					<input type="hidden" name="op" value="permit_request">
 					<div class="form-group">
-						<label>Project *</label>
-						<select class="form-control" name="project_id" required>
-							<?php foreach ($projects as $id => $pr): ?>
-								<option value="<?php echo ehdsH($id); ?>"><?php echo ehdsH($pr['name']); ?></option>
-							<?php endforeach; ?>
-						</select>
-					</div>
+							<label>Research project name *</label>
+							<input type="text" class="form-control" name="project_name" required>
+							<p class="help-block">A shared project is created for you when the HDAB approves the permit. You become its principal investigator; the people listed below work in it with you.</p>
+						</div>
+						<div class="form-group"><label>Project description</label><input type="text" class="form-control" name="project_description"></div>
 					<div class="form-group">
 						<label>Datasets *</label>
 						<?php foreach ($available as $d): ?>
@@ -128,7 +140,7 @@ require __DIR__ . "/layout_top.inc.php";
 							<div class="form-group"><label>Requested end date</label><input type="date" class="form-control" name="requested_until"></div>
 						</div>
 						<div class="col-md-6">
-							<div class="form-group"><label>Other authorised persons (e-mails, optional)</label><input type="text" class="form-control" name="team"></div>
+							<div class="form-group"><label>Other investigators of the project (e-mails, optional)</label><input type="text" class="form-control" name="team"></div>
 						</div>
 					</div>
 					<button type="submit" class="btn green"><i class="fa fa-paper-plane"></i> Submit application</button>

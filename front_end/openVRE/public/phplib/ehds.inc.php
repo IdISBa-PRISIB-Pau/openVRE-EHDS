@@ -165,7 +165,9 @@ function ehdsAudit(string $event, array $context = []): void
         'ts' => new UTCDateTime(),
         'event' => $event,
         'actor' => $_SESSION['userId'] ?? 'system',
-        'actorInternalId' => $_SESSION['internalUserId'] ?? null,
+        'actorInternalId' => $_SESSION['ehds_home_internal'] ?? ($_SESSION['internalUserId'] ?? null),
+        'project' => ehdsContext()['projectCode'] ?? null,
+        'role' => ehdsContext()['role'] ?? null,
         'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
         'context' => $context,
     ]);
@@ -829,12 +831,24 @@ function ehdsRequestPermit(array $input, array $files = []): string
 {
     ehdsRequire(Permission::RequestPermit);
 
-    $projects = getProjects_byOwner();
-    $project = $projects[$input['project_id'] ?? ''] ?? null;
-    if (!$project) {
-        throw new UnexpectedValueException("Select one of your projects.");
+    // New applications create their own shared research project when the permit is approved.
+    // (An application naming one of the researcher's existing projects keeps the previous single-owner behaviour.)
+    $shared = (string) ($input['project_id'] ?? '') === '';
+    if ($shared) {
+        $projectName = sanitizeString($input['project_name'] ?? '');
+        if ($projectName === '') {
+            throw new UnexpectedValueException("Give the research project a name.");
+        }
+        $projectCode = createLabel_proj();
+    } else {
+        $projects = getProjects_byOwner();
+        $project = $projects[$input['project_id']] ?? null;
+        if (!$project) {
+            throw new UnexpectedValueException("Select one of your projects.");
+        }
+        $projectCode = basename($project['path']);
+        $projectName = $project['name'] ?? $projectCode;
     }
-    $projectCode = basename($project['path']);
 
     $datasetIds = array_values(array_unique(array_filter((array) ($input['dataset_ids'] ?? []), 'is_string')));
     if (!$datasetIds) {
@@ -862,13 +876,15 @@ function ehdsRequestPermit(array $input, array $files = []): string
     }
     $docUploads = ehdsValidateApplicationDocs($files, $ethicsWaiver !== '');
 
-    $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
-        'projectCode' => $projectCode,
-        'ownerInternalId' => $_SESSION['internalUserId'],
-        'status' => ['$in' => ['requested', 'approved']],
-    ]);
-    if ($open > 0) {
-        throw new UnexpectedValueException("This project already has a pending or active permit.");
+    if (!$shared) {
+        $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
+            'projectCode' => $projectCode,
+            'ownerInternalId' => $_SESSION['internalUserId'],
+            'status' => ['$in' => ['requested', 'approved']],
+        ]);
+        if ($open > 0) {
+            throw new UnexpectedValueException("This project already has a pending or active permit.");
+        }
     }
 
     $team = [$_SESSION['userId']];
@@ -898,12 +914,15 @@ function ehdsRequestPermit(array $input, array $files = []): string
         ];
     }
 
+    $projectOwnerId = $shared ? ehdsNewId('EHDSPRJ') : null;
     $permit = [
         '_id' => $permitId,
-        'projectId' => $input['project_id'],
+        'projectId' => $shared ? null : $input['project_id'],
         'projectCode' => $projectCode,
-        'projectName' => $project['name'] ?? $projectCode,
-        'ownerInternalId' => $_SESSION['internalUserId'],
+        'projectName' => $projectName,
+        'projectDescription' => $shared ? sanitizeString($input['project_description'] ?? '') : null,
+        'projectOwnerId' => $projectOwnerId,
+        'ownerInternalId' => $shared ? $projectOwnerId : $_SESSION['internalUserId'],
         'principalInvestigator' => $_SESSION['userId'],
         'authorisedUsers' => $team,
         'datasetIds' => $datasetIds,
@@ -989,6 +1008,10 @@ function ehdsDecidePermit(string $id, string $decision, array $input): void
         throw new UnexpectedValueException("Unknown decision.");
     }
 
+    if ($decision === 'approve' && ehdsIsSharedPermit($permit) && empty($permit['projectDirId'])) {
+        $set['projectDirId'] = ehdsProvisionProject($permit);
+    }
+
     $GLOBALS['ehdsPermitsCol']->updateOne(['_id' => $id], ['$set' => $set]);
     ehdsAudit('permit.' . $decision, ['permitId' => $id, 'projectCode' => $permit['projectCode'], 'validTo' => $input['valid_to'] ?? null]);
 }
@@ -1069,6 +1092,9 @@ function ehdsAttachPermit(string $permitId): int
     $permit = ehdsGetPermit($permitId);
     if (!$permit || $permit['ownerInternalId'] !== $_SESSION['internalUserId'] || !in_array($_SESSION['userId'], $permit['authorisedUsers'], true)) {
         throw new UnexpectedValueException("Permit not found.");
+    }
+    if (ehdsIsSharedPermit($permit) && ehdsMemberRole($permit, $_SESSION['userId']) !== EHDS_ROLE_PI) {
+        throw new UnexpectedValueException("Only the principal investigator can open the datasets in the project.");
     }
     if (!ehdsPermitIsActive($permit)) {
         throw new UnexpectedValueException("This permit is not active.");
@@ -1333,6 +1359,209 @@ function ehdsStreamForReview(string $requestId, string $fileId): void
     exit(0);
 }
 
+
+/////////////////////////////////
+/////// Shared research projects (one project per permit, several authorised researchers)
+/////////////////////////////////
+
+/**
+ * A permit project belongs to a dedicated, non-login owner account (permit.projectOwnerId), not to a person.
+ * Authorised researchers "enter" the project: while inside, the session works as that owner for files and jobs
+ * (so every existing ownership rule keeps working), while the person stays identified by e-mail in permits,
+ * audit log and release requests. Roles: the principal investigator (who applied) and investigators.
+ */
+const EHDS_ROLE_PI = 'pi';
+const EHDS_ROLE_INVESTIGATOR = 'investigator';
+
+function ehdsMemberRole(array $permit, ?string $email): ?string
+{
+    if (!$email) {
+        return null;
+    }
+    if (($permit['principalInvestigator'] ?? null) === $email) {
+        return EHDS_ROLE_PI;
+    }
+
+    return in_array($email, (array) ($permit['authorisedUsers'] ?? []), true) ? EHDS_ROLE_INVESTIGATOR : null;
+}
+
+function ehdsIsSharedPermit(array $permit): bool
+{
+    return !empty($permit['projectOwnerId']);
+}
+
+/** Context of the shared project the session is working in, or null. */
+function ehdsContext(): ?array
+{
+    return !empty($_SESSION['ehds_ctx']) ? $_SESSION['ehds_ctx'] : null;
+}
+
+function ehdsContextRole(): ?string
+{
+    return ehdsContext()['role'] ?? null;
+}
+
+/**
+ * Creates the owner account's workspace and the project folder of a shared permit (no sample data).
+ * Returns the id of the project directory.
+ */
+function ehdsProvisionProject(array $permit): string
+{
+    $owner = $permit['projectOwnerId'];
+    $code = $permit['projectCode'];
+
+    $previous = $_SESSION['internalUserId'] ?? null;
+    $_SESSION['internalUserId'] = $owner;
+    try {
+        $dirId = setUserWorkSpace($code, $owner, [
+            'name' => $permit['projectName'],
+            'description' => $permit['projectDescription'] ?? ('Shared research project of permit ' . $permit['_id']),
+            'keywords' => 'ehds',
+            'project_type' => 'ehds',
+        ], '');
+        foreach (['uploads' => 'Uploaded non-personal material', 'repository' => 'Remote non-personal material'] as $dir => $description) {
+            $rel = "$owner/$code/$dir";
+            ehdsEnsureWorkspaceDir($code, $rel);
+            addMetadataToFile(getGSFileId_fromPath($rel), ['expiration' => -1, 'description' => $description]);
+        }
+    } finally {
+        $_SESSION['internalUserId'] = $previous;
+    }
+
+    return $dirId;
+}
+
+/**
+ * Start working in the shared project of a permit (the person must be one of its authorised researchers).
+ */
+function ehdsEnterProject(string $permitId): void
+{
+    ehdsRequire(Permission::RequestPermit);
+
+    $permit = ehdsGetPermit($permitId);
+    $role = $permit ? ehdsMemberRole($permit, $_SESSION['userId'] ?? null) : null;
+    if (!$permit || !ehdsIsSharedPermit($permit) || !$role) {
+        throw new UnexpectedValueException("Project not found.");
+    }
+    if (!ehdsPermitIsActive($permit) || empty($permit['projectDirId'])) {
+        throw new UnexpectedValueException("The permit of this project is not active.");
+    }
+
+    $user = getUserById($_SESSION['userId']);
+    if (!$user) {
+        throw new UnexpectedValueException("User not found.");
+    }
+
+    // remember the person's own workspace, to restore it when leaving (kept on the server, not in the session)
+    // (written once: a second entry, e.g. from another browser, must not overwrite it with the shared project)
+    if (!$GLOBALS['ehdsContextsCol']->findOne(['_id' => $_SESSION['userId']])) {
+        $GLOBALS['ehdsContextsCol']->updateOne(
+            ['_id' => $_SESSION['userId']],
+            ['$set' => ['home' => ['dataDir' => $user->getDataDir(), 'activeProject' => $user->getActiveProject()], 'permitId' => $permitId, 'since' => new UTCDateTime()]],
+            ['upsert' => true]
+        );
+    }
+    if (!ehdsContext()) {
+        $_SESSION['ehds_home_internal'] = $_SESSION['internalUserId'];
+    }
+
+    $_SESSION['ehds_ctx'] = [
+        'permitId' => $permitId,
+        'projectCode' => $permit['projectCode'],
+        'projectName' => $permit['projectName'],
+        'ownerInternalId' => $permit['projectOwnerId'],
+        'role' => $role,
+    ];
+    $_SESSION['internalUserId'] = $permit['projectOwnerId'];
+
+    $user->setActiveProject($permit['projectCode']);
+    $user->setDataDir($permit['projectDirId']);
+    modifyUser($user->get_id(), ['activeProject' => $permit['projectCode'], 'dataDir' => $permit['projectDirId']]);
+
+    ehdsAudit('project.entered', ['permitId' => $permitId, 'projectCode' => $permit['projectCode'], 'role' => $role]);
+}
+
+/**
+ * Go back to the person's own workspace. Also used when the permit stops being valid and at login.
+ */
+function ehdsLeaveProject(?string $reason = null): void
+{
+    $email = $_SESSION['userId'] ?? null;
+    $ctx = ehdsContext();
+
+    if ($email) {
+        $saved = $GLOBALS['ehdsContextsCol']->findOne(['_id' => $email]);
+        if ($saved && !empty($saved['home'])) {
+            modifyUser($email, ['activeProject' => $saved['home']['activeProject'], 'dataDir' => $saved['home']['dataDir']]);
+        }
+        $GLOBALS['ehdsContextsCol']->deleteOne(['_id' => $email]);
+    }
+    if (!empty($_SESSION['ehds_home_internal'])) {
+        $_SESSION['internalUserId'] = $_SESSION['ehds_home_internal'];
+    }
+    unset($_SESSION['ehds_ctx'], $_SESSION['ehds_home_internal']);
+
+    if ($ctx) {
+        ehdsAudit('project.left', ['permitId' => $ctx['permitId'], 'projectCode' => $ctx['projectCode'], 'reason' => $reason]);
+    }
+}
+
+/**
+ * Called on every request (session.inc): keeps the session inside the shared project while the permit is valid
+ * and the person is still one of its researchers, otherwise sends the person back to their own workspace.
+ */
+function ehdsApplyContext(): void
+{
+    $ctx = ehdsContext();
+    if (!$ctx || empty($_SESSION['userId'])) {
+        return;
+    }
+
+    $permit = ehdsGetPermit($ctx['permitId']);
+    if ($permit && ehdsIsSharedPermit($permit) && ($permit['status'] ?? '') === 'approved'
+        && ehdsMemberRole($permit, $_SESSION['userId']) !== null) {
+        $_SESSION['internalUserId'] = $permit['projectOwnerId'];
+        return;
+    }
+
+    ehdsLeaveProject('permit no longer valid or membership removed');
+}
+
+/**
+ * At login the session starts in the person's own workspace: restore anything left over from a session that
+ * ended inside a shared project (the person's selected project is stored with the user).
+ */
+function ehdsResetContextAtLogin(): void
+{
+    unset($_SESSION['ehds_ctx'], $_SESSION['ehds_home_internal']);
+    $email = $_SESSION['userId'] ?? null;
+    if (!$email) {
+        return;
+    }
+    $saved = $GLOBALS['ehdsContextsCol']->findOne(['_id' => $email]);
+    if ($saved && !empty($saved['home'])) {
+        modifyUser($email, ['activeProject' => $saved['home']['activeProject'], 'dataDir' => $saved['home']['dataDir']]);
+    }
+    $GLOBALS['ehdsContextsCol']->deleteOne(['_id' => $email]);
+}
+
+/**
+ * Project management inside a shared project: only the principal investigator may edit its name and
+ * description; creating, deleting or switching to other projects is not possible while inside.
+ */
+function ehdsGuardProjectManagement(string $op, ?string $projectId): void
+{
+    $ctx = ehdsContext();
+    if (!$ctx) {
+        return;
+    }
+    $permit = ehdsGetPermit($ctx['permitId']);
+    if ($op === 'edit' && $ctx['role'] === EHDS_ROLE_PI && $permit && ($permit['projectDirId'] ?? null) === $projectId) {
+        return;
+    }
+    ehdsAudit('project.manage_denied', ['op' => $op, 'projectId' => $projectId]);
+    throw new UnexpectedValueException("Not allowed in a shared research project: " . ($op === 'edit' ? "only the principal investigator can edit the project." : "projects cannot be created, deleted or switched here. Leave the shared project first."));
+}
 
 /////////////////////////////////
 /////// Egress / launch / move gates

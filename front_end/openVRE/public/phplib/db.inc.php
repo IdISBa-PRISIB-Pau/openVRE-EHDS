@@ -28,3 +28,4 @@ $GLOBALS['ehdsDatasetsCol']  = $databaseConnection->ehds_datasets;
 $GLOBALS['ehdsPermitsCol']   = $databaseConnection->ehds_permits;
 $GLOBALS['ehdsOutputsCol']   = $databaseConnection->ehds_output_requests;
 $GLOBALS['ehdsAuditCol']     = $databaseConnection->ehds_audit;
+$GLOBALS['ehdsContextsCol']  = $databaseConnection->ehds_contexts;

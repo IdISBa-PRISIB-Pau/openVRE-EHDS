@@ -45,6 +45,18 @@ if (file_exists($avatarImg)) {
         <div class="top-menu">
             <div class="display-hide" id="session-expire-top"> <i class="glyphicon glyphicon-time"></i> Your session will expire in <span>60</span> seconds </div>
 
+            <?php if (function_exists('ehdsContext') && ($ehdsBannerCtx = ehdsContext())): ?>
+                <form action="applib/ehdsAction.php" method="post" style="float:left;margin:17px 20px;font-size:13px;">
+                    <input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+                    <input type="hidden" name="op" value="project_leave">
+                    <span style="background:#e3eef6;border:1px solid #1f5f8b;color:#1f5f8b;border-radius:4px;padding:5px 10px;">
+                        <i class="fa fa-lock"></i> Shared project <strong><?php echo ehdsH($ehdsBannerCtx['projectName']); ?></strong>
+                        &middot; <?php echo $ehdsBannerCtx['role'] === 'pi' ? 'principal investigator' : 'investigator'; ?>
+                        &middot; <button type="submit" class="btn btn-link" style="padding:0;vertical-align:baseline;font-size:13px;">Leave project</button>
+                    </span>
+                </form>
+            <?php endif; ?>
+
             <?php if (in_array($_SESSION['userType'], $GLOBALS['NO_GUEST'])) { ?>
                 <ul class="nav navbar-nav pull-right">
 

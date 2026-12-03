@@ -48,6 +48,11 @@ function getProjects_byOwner($asRoot = 0, $owner = 0)
         'is_a'  => "project"
     );
 
+    // inside a shared EHDS research project only that project is visible
+    if (!$asRoot && function_exists('ehdsContext') && ehdsContext()) {
+        $filters['project'] = ehdsContext()['projectCode'];
+    }
+
     $projs = getGSFiles_filteredBy($filters, $asRoot);
 
 

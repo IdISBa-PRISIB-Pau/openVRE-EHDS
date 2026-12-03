@@ -142,7 +142,7 @@ namespace {
     mkdir("$base/userdata/RES1/__PROJ2", 0775, true);
     $GLOBALS['shared'] = "$base/";
     $GLOBALS['userDataDir'] = "$base/userdata/";
-    foreach (['ehdsDatasetsCol', 'ehdsPermitsCol', 'ehdsOutputsCol', 'ehdsAuditCol', 'filesCol', 'filesMetaCol', 'dataTypesCol', 'fileFormatsCol', 'toolsCol'] as $c) {
+    foreach (['ehdsDatasetsCol', 'ehdsPermitsCol', 'ehdsOutputsCol', 'ehdsAuditCol', 'filesCol', 'filesMetaCol', 'dataTypesCol', 'fileFormatsCol', 'toolsCol', 'ehdsContextsCol'] as $c) {
         $GLOBALS[$c] = new MemCol();
     }
     $GLOBALS['dataTypesCol']->insertOne(['_id' => 'id_list']);
@@ -157,7 +157,7 @@ namespace {
     foreach (json_decode(file_get_contents(dirname($public, 3) . '/mongodb/init_documents/role_permissions.json'), true) as $r) {
         $perms[$r['_id']] = $r['permissions'];
     }
-    $users = ['holder@x' => ['ehds-data-holder'], 'hdab@x' => ['ehds-hdab'], 'res@x' => ['ehds-data-user'], 'plain@x' => ['user']];
+    $users = ['holder@x' => ['ehds-data-holder'], 'hdab@x' => ['ehds-hdab'], 'res@x' => ['ehds-data-user'], 'plain@x' => ['user'], 'inv@x.org' => ['ehds-data-user'], 'out@x' => ['ehds-data-user']];
     function getUserPermissions($id)
     {
         global $users, $perms;
@@ -173,15 +173,41 @@ namespace {
     {
         return preg_replace('/[\(\) \/\,\#\@\>\<\$\%\&\!\?\*\'\"\{\}\:\;]/', '-', $s);
     }
+    $GLOBALS['userDocs'] = [];
+    $GLOBALS['modifiedUsers'] = [];
     function getUserById($id)
     {
-        return new class {
+        $GLOBALS['userDocs'][$id] ??= ['dataDir' => "HOMEDIR-$id", 'activeProject' => "HOMEPROJ-$id"];
+        return new class($id) {
+            function __construct(private string $id) {}
             function getInstitution()
             {
                 return 'Org';
             }
+            function get_id() { return $this->id; }
+            function getDataDir() { return $GLOBALS['userDocs'][$this->id]['dataDir']; }
+            function getActiveProject() { return $GLOBALS['userDocs'][$this->id]['activeProject']; }
+            function setDataDir($v) { $GLOBALS['userDocs'][$this->id]['dataDir'] = $v; }
+            function setActiveProject($v) { $GLOBALS['userDocs'][$this->id]['activeProject'] = $v; }
         };
     }
+    function modifyUser($login, array $attrs)
+    {
+        $GLOBALS['modifiedUsers'][] = [$login, $attrs];
+        $GLOBALS['userDocs'][$login] = $attrs + ($GLOBALS['userDocs'][$login] ?? []);
+    }
+    function createLabel_proj()
+    {
+        static $i = 0;
+        return '__PROJNEW' . (++$i);
+    }
+    $GLOBALS['workspaces'] = [];
+    function setUserWorkSpace($code, $owner, $data, $sample)
+    {
+        $GLOBALS['workspaces'][] = ['code' => $code, 'owner' => $owner, 'session' => $_SESSION['internalUserId'] ?? null, 'data' => $data, 'sample' => $sample];
+        return "PDIR-$code";
+    }
+    function addMetadataToFile($id, $meta) {}
     function getProjects_byOwner()
     {
         return ['P1ID' => ['name' => 'Proj1', 'path' => 'RES1/__PROJ1'], 'P2ID' => ['name' => 'Proj2', 'path' => 'RES1/__PROJ2']];
@@ -647,6 +673,137 @@ namespace {
         ok(strpos($html, 'name="decision" value="' . $btn . '"') !== false, "button $btn present");
     }
     ok(strpos($html, 'Warning') === false && strpos($html, 'Notice') === false, 'no PHP warnings in the block');
+
+    // ---- 16 shared research projects: PI and investigators work in one project owned by a permit account
+    $avail = ehdsListDatasets(['state' => 'available'])[0]['_id'];
+    as_user('res@x');
+    throws(fn() => ehdsRequestPermit(['dataset_ids' => [$avail], 'purpose' => 'x', 'ethics_not_required' => 1, 'ethics_reason' => 'r'], ['protocol' => fakeUpload('p.pdf')]), 'project name required', 'name');
+    $sid = ehdsRequestPermit(['project_name' => 'Cohort X', 'project_description' => 'desc', 'dataset_ids' => [$avail], 'purpose' => 'study', 'team' => 'inv@x.org, bad-mail'], fakeDocs());
+    $sp = ehdsGetPermit($sid);
+    ok(ehdsIsSharedPermit($sp) && strpos($sp['projectOwnerId'], 'EHDSPRJ') === 0, 'shared permit gets its own owner account');
+    ok($sp['ownerInternalId'] === $sp['projectOwnerId'] && $sp['principalInvestigator'] === 'res@x', 'permit owned by the project account, PI is the applicant');
+    ok($sp['authorisedUsers'] === ['res@x', 'inv@x.org'], 'team = PI + valid e-mails ' . json_encode($sp['authorisedUsers']));
+    ok(count($GLOBALS['workspaces']) === 0, 'no workspace is created before approval');
+    as_user('hdab@x');
+    ehdsDecidePermit($sid, 'approve', ['valid_to' => date('Y-m-d', strtotime('+1 year')), 'allowed_tools' => ['mock_tool']]);
+    $sp = ehdsGetPermit($sid);
+    ok(count($GLOBALS['workspaces']) === 1 && $GLOBALS['workspaces'][0]['owner'] === $sp['projectOwnerId'] && $GLOBALS['workspaces'][0]['session'] === $sp['projectOwnerId'] && $GLOBALS['workspaces'][0]['sample'] === '', 'project created for the owner account without sample data');
+    ok($_SESSION['internalUserId'] === 'OTHER' && ($sp['projectDirId'] ?? '') === 'PDIR-' . $sp['projectCode'], 'approver identity restored, project dir recorded');
+    ok(ehdsIsControlledProject($sp['projectCode'], $sp['projectOwnerId']), 'shared project is controlled');
+
+    // outsiders cannot enter, members can
+    as_user('out@x', 'OUT1');
+    throws(fn() => ehdsEnterProject($sid), 'non-member cannot enter', 'not found');
+    as_user('inv@x.org', 'INV1');
+    ehdsEnterProject($sid);
+    ok($_SESSION['internalUserId'] === $sp['projectOwnerId'] && ehdsContextRole() === 'investigator', 'investigator works as the project owner');
+    ok(($GLOBALS['ehdsContextsCol']->findOne(['_id' => 'inv@x.org'])['home']['dataDir'] ?? '') === 'HOMEDIR-inv@x.org', 'own workspace remembered on the server');
+    ok($GLOBALS['userDocs']['inv@x.org']['dataDir'] === $sp['projectDirId'] && $GLOBALS['userDocs']['inv@x.org']['activeProject'] === $sp['projectCode'], 'active project is the shared one');
+    $last = end($GLOBALS['ehdsAuditCol']->docs);
+    ok($last['event'] === 'project.entered' && $last['actor'] === 'inv@x.org' && $last['actorInternalId'] === 'INV1', 'audit names the person, not the owner account');
+    ehdsAudit('probe');
+    $probe = end($GLOBALS['ehdsAuditCol']->docs);
+    ok($probe['actor'] === 'inv@x.org' && $probe['project'] === $sp['projectCode'] && $probe['role'] === 'investigator', 'every audit entry inside the project carries person, project and role');
+
+    // roles inside the project
+    throws(fn() => ehdsAttachPermit($sid), 'investigator cannot open datasets in the project', 'principal investigator');
+    throws(fn() => ehdsGuardProjectManagement('edit', $sp['projectDirId']), 'investigator cannot edit project', 'principal investigator');
+    throws(fn() => ehdsGuardProjectManagement('new', null), 'no new projects inside', 'cannot be created');
+    throws(fn() => ehdsGuardProjectManagement('delete', $sp['projectDirId']), 'no deleting inside', 'cannot be created');
+
+    // investigator generates a result and asks for its release
+    $outFile = ehdsUserDataRoot() . "/{$sp['projectOwnerId']}/{$sp['projectCode']}/run1/out.txt";
+    mkdir(dirname($outFile), 0775, true);
+    file_put_contents($outFile, "n=12\n");
+    $GLOBALS['filesCol']->insertOne(['_id' => 'SR1', 'owner' => $sp['projectOwnerId'], 'type' => 'file', 'project' => $sp['projectCode'], 'path' => "{$sp['projectOwnerId']}/{$sp['projectCode']}/run1/out.txt", 'size' => 5]);
+    throws(fn() => ehdsAssertCanEgress(getGSFile_fromId('SR1')), 'result blocked until released', 'authorisation');
+    $srid = ehdsRequestRelease(['SR1'], 'counts only');
+    $req = ehdsGetRelease($srid);
+    ok($req['requestedBy'] === 'inv@x.org' && $req['permitId'] === $sid && $req['ownerInternalId'] === $sp['projectOwnerId'], 'release requested by the investigator for the shared permit');
+    as_user('hdab@x');
+    ehdsDecideRelease($srid, 'approve', 'ok', true);
+    as_user('inv@x.org', 'INV1');
+    ehdsEnterProject($sid);
+    ehdsAssertCanEgress(getGSFile_fromId('SR1'));
+    ok(true, 'any member can download an approved release');
+
+    // PI: sees the project, edits it
+    as_user('res@x', 'RES1');
+    ehdsEnterProject($sid);
+    ok(ehdsContextRole() === 'pi', 'applicant is principal investigator');
+    ehdsGuardProjectManagement('edit', $sp['projectDirId']);
+    throws(fn() => ehdsGuardProjectManagement('edit', 'SOMEOTHERDIR'), 'PI cannot edit other projects from inside', 'principal investigator');
+    ok(true, 'PI can edit the shared project');
+
+    // leaving restores the person's own workspace
+    ehdsLeaveProject();
+    ok($_SESSION['internalUserId'] === 'RES1' && ehdsContext() === null, 'leaving restores the own account');
+    ok($GLOBALS['userDocs']['res@x']['dataDir'] === 'HOMEDIR-res@x' && $GLOBALS['userDocs']['res@x']['activeProject'] === 'HOMEPROJ-res@x', 'own selected project restored');
+    ok($GLOBALS['ehdsContextsCol']->findOne(['_id' => 'res@x']) === null, 'server-side context removed');
+
+    // a session that ended inside the project is cleaned at the next login
+    as_user('inv@x.org', 'INV1');
+    ehdsEnterProject($sid);
+    $_SESSION = ['userId' => 'inv@x.org', 'internalUserId' => 'INV1'];   // new session after login
+    ehdsResetContextAtLogin();
+    ok($GLOBALS['userDocs']['inv@x.org']['dataDir'] === 'HOMEDIR-inv@x.org' && !isset($_SESSION['ehds_ctx']), 'login restores the own workspace');
+
+    // the membership or the permit ending throws the person out
+    as_user('inv@x.org', 'INV1');
+    ehdsEnterProject($sid);
+    $GLOBALS['ehdsPermitsCol']->docs[$sid]['authorisedUsers'] = ['res@x'];
+    ehdsApplyContext();
+    ok($_SESSION['internalUserId'] === 'INV1' && ehdsContext() === null, 'removed member is sent back to own workspace');
+    $GLOBALS['ehdsPermitsCol']->docs[$sid]['authorisedUsers'] = ['res@x', 'inv@x.org'];
+    ehdsEnterProject($sid);
+    as_user('hdab@x');
+    ehdsRevokePermit($sid, 'misuse');
+    $_SESSION = ['userId' => 'inv@x.org', 'internalUserId' => $sp['projectOwnerId'], 'ehds_home_internal' => 'INV1', 'ehds_ctx' => ['permitId' => $sid, 'projectCode' => $sp['projectCode'], 'projectName' => 'Cohort X', 'ownerInternalId' => $sp['projectOwnerId'], 'role' => 'investigator']];
+    ehdsApplyContext();
+    ok($_SESSION['internalUserId'] === 'INV1' && ehdsContext() === null, 'revoked permit sends everyone back');
+    as_user('inv@x.org', 'INV1');
+    throws(fn() => ehdsEnterProject($sid), 'revoked project cannot be entered', 'not active');
+
+    // two permits, two isolated projects: a member of one cannot enter the other
+    as_user('res@x', 'RES1');
+    $sid2 = ehdsRequestPermit(['project_name' => 'Second', 'dataset_ids' => [$avail], 'purpose' => 'again'], fakeDocs());
+    as_user('hdab@x');
+    ehdsDecidePermit($sid2, 'approve', ['valid_to' => date('Y-m-d', strtotime('+1 year'))]);
+    $sp2 = ehdsGetPermit($sid2);
+    ok($sp2['projectOwnerId'] !== $sp['projectOwnerId'] && $sp2['projectCode'] !== $sp['projectCode'], 'every permit gets its own project and owner');
+    as_user('inv@x.org', 'INV1');
+    throws(fn() => ehdsEnterProject($sid2), 'investigator of one permit cannot enter another project', 'not found');
+
+    // ---- 17 researcher page: permits table renders for PI, investigator and legacy permits
+    $rsrc = file_get_contents("$public/ehds/researcher.php");
+    $ra = strpos($rsrc, '<?php foreach ($permits as $p): ?>');
+    $rb = strpos($rsrc, '<?php if (!$permits)');
+    ok($ra !== false && $rb !== false && $ra < $rb, 'found the permits table block');
+    $datasetTitles = [];
+    $permits = [$GLOBALS['ehdsPermitsCol']->docs[$sid2], $GLOBALS['ehdsPermitsCol']->docs[$sid]];
+    $permits[] = ['_id' => 'LEG', 'projectName' => 'Legacy', 'ownerInternalId' => 'RES1', 'principalInvestigator' => 'res@x', 'authorisedUsers' => ['res@x'], 'datasetIds' => [], 'status' => 'approved', 'validFrom' => new UTCDateTime((time() - 100) * 1000), 'validTo' => new UTCDateTime((time() + 1000) * 1000)];
+    foreach ([['res@x', 'RES1', null], ['inv@x.org', 'INV1', null]] as [$who, $int, $c]) {
+        as_user($who, $int);
+        $myEmail = $who;
+        $internalId = $int;
+        $ctx = $c;
+        ob_start();
+        eval('?>' . substr($rsrc, $ra, $rb - $ra));
+        $html = ob_get_clean();
+        ok(strpos($html, 'Warning') === false && strpos($html, 'Notice') === false && strpos($html, 'Fatal') === false, "no PHP warnings for $who");
+        if ($who === 'res@x') {
+            ok(substr_count($html, 'value="project_enter"') === 1 && substr_count($html, 'value="permit_attach"') === 1, 'PI: enters the active shared project, attaches only the legacy permit while outside');
+            ok(strpos($html, 'principal investigator') !== false && strpos($html, '(PI)') !== false, 'role and team shown');
+        }
+    }
+    as_user('res@x', 'RES1');
+    $myEmail = 'res@x';
+    $internalId = 'RES1';
+    $ctx = ['permitId' => $sid2, 'projectCode' => $sp2['projectCode'], 'projectName' => 'Second', 'ownerInternalId' => $sp2['projectOwnerId'], 'role' => 'pi'];
+    ob_start();
+    eval('?>' . substr($rsrc, $ra, $rb - $ra));
+    $html = ob_get_clean();
+    ok(strpos($html, 'value="permit_attach"') !== false, 'PI inside the project can open the datasets');
 
     echo "$n checks, $fail failed\n";
     exec('rm -rf ' . escapeshellarg($base));
