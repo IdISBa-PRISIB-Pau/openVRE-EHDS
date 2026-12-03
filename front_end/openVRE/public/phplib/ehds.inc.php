@@ -150,6 +150,29 @@ function ehdsEnsureDir(string $path): void
 }
 
 /**
+ * Data types and file formats registered in openVRE (the ones tool inputs are defined with).
+ */
+function ehdsListDataTypes(): array
+{
+    $ids = [];
+    foreach ($GLOBALS['dataTypesCol']->find([], ['sort' => ['_id' => 1]]) as $row) {
+        $ids[] = (string) $row['_id'];
+    }
+
+    return array_values(array_unique($ids));
+}
+
+function ehdsListFileFormats(): array
+{
+    $ids = [];
+    foreach ($GLOBALS['fileFormatsCol']->find([], ['sort' => ['_id' => 1]]) as $row) {
+        $ids[] = (string) $row['_id'];
+    }
+
+    return array_values(array_unique($ids));
+}
+
+/**
  * Data holder uploads one or more files into staging. Creates the dataset on first call,
  * appends to it when $input['dataset_id'] is given.
  */
@@ -171,6 +194,15 @@ function ehdsHolderUpload(array $input, array $files): array
             throw new UnexpectedValueException("A dataset title is required.");
         }
 
+        $dataType = sanitizeString($input['data_type'] ?? '');
+        if (!in_array($dataType, ehdsListDataTypes(), true)) {
+            throw new UnexpectedValueException("Select the data type of the dataset.");
+        }
+        $format = sanitizeString($input['format'] ?? '');
+        if ($format !== '' && !in_array($format, ehdsListFileFormats(), true)) {
+            throw new UnexpectedValueException("Unknown file format '$format'.");
+        }
+
         $user = getUserById($holderId);
         $dataset = [
             '_id' => ehdsNewId('DS'),
@@ -178,8 +210,8 @@ function ehdsHolderUpload(array $input, array $files): array
             'description' => sanitizeString($input['description'] ?? ''),
             'holderOrg' => sanitizeString($input['holder_org'] ?? '') ?: $user->getInstitution(),
             'holderUserId' => $holderId,
-            'dataType' => sanitizeString($input['data_type'] ?? ''),
-            'format' => sanitizeString($input['format'] ?? ''),
+            'dataType' => $dataType,
+            'format' => $format,
             'state' => 'staged',
             'files' => [],
             'createdAt' => new UTCDateTime(),

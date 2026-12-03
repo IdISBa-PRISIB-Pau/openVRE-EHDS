@@ -11,6 +11,8 @@ if (!ehdsCan(Permission::UploadDataset)) {
 
 $ehdsTitle = "Data holder";
 $ehdsRole = "holder";
+$dataTypes = ehdsListDataTypes();
+$fileFormats = ehdsListFileFormats();
 $datasets = ehdsListDatasets(['holderUserId' => $_SESSION['userId']]);
 $open = array_filter($datasets, fn($d) => $d['state'] === 'staged');
 $stateLabels = ['staged' => 'Awaiting HDAB review', 'available' => 'Available', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn'];
@@ -50,10 +52,19 @@ require __DIR__ . "/layout_top.inc.php";
 						<div class="form-group"><label>Description (dataset description, Art. 60(3))</label><textarea class="form-control" name="description" rows="3"></textarea></div>
 						<div class="row">
 							<div class="col-md-6">
-								<div class="form-group"><label>Data type</label><input type="text" class="form-control" name="data_type" placeholder="as used by the tools' input definitions"></div>
+								<div class="form-group"><label>Data type *</label>
+									<select class="form-control" name="data_type" required>
+										<option value="">Select the data type</option>
+										<?php foreach ($dataTypes as $dt): ?><option value="<?php echo ehdsH($dt); ?>"><?php echo ehdsH($dt); ?></option><?php endforeach; ?>
+									</select>
+									<span class="help-block">Tools only offer files whose data type matches their input.</span></div>
 							</div>
 							<div class="col-md-6">
-								<div class="form-group"><label>File format</label><input type="text" class="form-control" name="format" placeholder="e.g. TXT, VCF"></div>
+								<div class="form-group"><label>File format</label>
+									<select class="form-control" name="format">
+										<option value="">Not specified</option>
+										<?php foreach ($fileFormats as $ff): ?><option value="<?php echo ehdsH($ff); ?>"><?php echo ehdsH($ff); ?></option><?php endforeach; ?>
+									</select></div>
 							</div>
 						</div>
 					</div>
