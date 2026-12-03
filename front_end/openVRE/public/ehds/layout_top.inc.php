@@ -43,4 +43,7 @@ require __DIR__ . "/../htmlib/header.inc.php";
 					echo '<div class="alert alert-' . ehdsH($flash['type']) . '" style="' . $ehdsStyle . '">' . ehdsH($flash['msg']) . '</div>';
 				}
 				unset($_SESSION['ehds_flash']);
+
+				require_once __DIR__ . "/workflow.inc.php";
+				ehdsWorkflowDiagram($ehdsRole ?? '');
 				?>

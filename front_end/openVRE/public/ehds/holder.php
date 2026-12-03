@@ -10,6 +10,7 @@ if (!ehdsCan(Permission::UploadDataset)) {
 }
 
 $ehdsTitle = "Data holder";
+$ehdsRole = "holder";
 $datasets = ehdsListDatasets(['holderUserId' => $_SESSION['userId']]);
 $open = array_filter($datasets, fn($d) => $d['state'] === 'staged');
 $stateLabels = ['staged' => 'Awaiting HDAB review', 'available' => 'Available', 'rejected' => 'Rejected', 'withdrawn' => 'Withdrawn'];

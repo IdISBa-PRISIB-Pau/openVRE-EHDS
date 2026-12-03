@@ -15,6 +15,7 @@ if (!$canDatasets && !$canPermits && !$canReview) {
 ehdsExpirePermits();
 
 $ehdsTitle = "Health data access body";
+$ehdsRole = "hdab";
 $staged = $canDatasets ? ehdsListDatasets(['state' => 'staged']) : [];
 $requested = $canPermits ? ehdsListPermits(['status' => 'requested']) : [];
 $active = $canPermits ? array_filter(ehdsListPermits(['status' => 'approved']), 'ehdsPermitIsActive') : [];

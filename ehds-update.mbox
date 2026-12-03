@@ -1,0 +1,426 @@
+From 537f29b198f21311cbf41937b14c4628c7f68530 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:10:53 +0100
+Subject: [PATCH 1/5] Load layout CSS on EHDS pages (holder, hdab, researcher)
+
+The header only loads layout.css for whitelisted page names, so the EHDS
+pages rendered an unstyled, oversized logo.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018VzDC7hDWeDB1UbBf92kC1
+---
+ front_end/openVRE/public/htmlib/header.inc.php | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/front_end/openVRE/public/htmlib/header.inc.php b/front_end/openVRE/public/htmlib/header.inc.php
+index a742ff5..0b139de 100644
+--- a/front_end/openVRE/public/htmlib/header.inc.php
++++ b/front_end/openVRE/public/htmlib/header.inc.php
+@@ -206,6 +206,9 @@
+ 		case 'form':
+ 		case 'linkedAccount':
+ 		case 'logout':
++		case 'holder':
++		case 'hdab':
++		case 'researcher':
+ 
+ 	?>
+ 			<link href="assets/layouts/layout/css/layout.css" rel="stylesheet" type="text/css" />
+-- 
+2.43.0
+
+From 8f4cf0d2fa48a7fae913d35cb1e9dcecb92871f5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:15:38 +0100
+Subject: [PATCH 2/5] Readable flash alerts on EHDS pages
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018VzDC7hDWeDB1UbBf92kC1
+---
+ front_end/openVRE/public/ehds/layout_top.inc.php | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/front_end/openVRE/public/ehds/layout_top.inc.php b/front_end/openVRE/public/ehds/layout_top.inc.php
+index 4dcfe6a..679ab0a 100644
+--- a/front_end/openVRE/public/ehds/layout_top.inc.php
++++ b/front_end/openVRE/public/ehds/layout_top.inc.php
+@@ -33,7 +33,14 @@ require __DIR__ . "/../htmlib/header.inc.php";
+ 
+ 				<?php
+ 				foreach ($_SESSION['ehds_flash'] ?? [] as $flash) {
+-					echo '<div class="alert alert-' . ehdsH($flash['type']) . '">' . ehdsH($flash['msg']) . '</div>';
++					$ehdsAlertColors = [
++						'success' => 'background:#dff0d8;border-color:#c3e0b5;color:#2b542c',
++						'danger'  => 'background:#f2dede;border-color:#e4b9b9;color:#7a1f1f',
++						'warning' => 'background:#fcf8e3;border-color:#ebdca0;color:#6b5210',
++						'info'    => 'background:#d9edf7;border-color:#b5dcee;color:#1b4a63',
++					];
++					$ehdsStyle = $ehdsAlertColors[$flash['type']] ?? $ehdsAlertColors['info'];
++					echo '<div class="alert alert-' . ehdsH($flash['type']) . '" style="' . $ehdsStyle . '">' . ehdsH($flash['msg']) . '</div>';
+ 				}
+ 				unset($_SESSION['ehds_flash']);
+ 				?>
+-- 
+2.43.0
+
+From 66d7a2bb3b560e53d44f752832e7fe908c70b9d3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:21:38 +0100
+Subject: [PATCH 3/5] Fix dataset checkbox alignment in researcher access form
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018VzDC7hDWeDB1UbBf92kC1
+---
+ front_end/openVRE/public/ehds/researcher.php | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/front_end/openVRE/public/ehds/researcher.php b/front_end/openVRE/public/ehds/researcher.php
+index 1ba3373..58f2156 100644
+--- a/front_end/openVRE/public/ehds/researcher.php
++++ b/front_end/openVRE/public/ehds/researcher.php
+@@ -105,7 +105,7 @@ require __DIR__ . "/layout_top.inc.php";
+ 					<div class="form-group">
+ 						<label>Datasets *</label>
+ 						<?php foreach ($available as $d): ?>
+-							<div class="checkbox"><label><input type="checkbox" name="dataset_ids[]" value="<?php echo ehdsH($d['_id']); ?>"> <?php echo ehdsH($d['title']); ?> <small>(<?php echo ehdsH($d['holderOrg']); ?>)</small> <?php echo ehdsH($d['description']); ?></label></div>
++							<div style="margin:6px 0"><label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;margin:0;cursor:pointer"><input type="checkbox" name="dataset_ids[]" value="<?php echo ehdsH($d['_id']); ?>" style="position:static;margin:3px 0 0 0;flex:none"> <span><?php echo ehdsH($d['title']); ?> <small>(<?php echo ehdsH($d['holderOrg']); ?>)</small> <?php echo ehdsH($d['description']); ?></span></label></div>
+ 						<?php endforeach; ?>
+ 						<?php if (!$available): ?><p>No datasets are available yet.</p><?php endif; ?>
+ 					</div>
+-- 
+2.43.0
+
+From 653c1eda3eec1c12e284b6381d6a4b32d37603d0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:27:39 +0100
+Subject: [PATCH 4/5] Require research protocol and ethics approval with access
+ applications
+
+Researchers attach both documents to the permit application; the HDAB can
+download them (audited, attachment) when deciding. Stored outside user data
+with sha256 recorded on the permit and in the audit log.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018VzDC7hDWeDB1UbBf92kC1
+---
+ .../openVRE/public/applib/ehdsAction.php      |   8 +-
+ front_end/openVRE/public/ehds/hdab.php        |   7 ++
+ front_end/openVRE/public/ehds/researcher.php  |  10 +-
+ front_end/openVRE/public/phplib/ehds.inc.php  | 102 +++++++++++++++++-
+ 4 files changed, 122 insertions(+), 5 deletions(-)
+
+diff --git a/front_end/openVRE/public/applib/ehdsAction.php b/front_end/openVRE/public/applib/ehdsAction.php
+index 1d32ce6..5af622d 100644
+--- a/front_end/openVRE/public/applib/ehdsAction.php
++++ b/front_end/openVRE/public/applib/ehdsAction.php
+@@ -10,6 +10,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'rev
+     exit;
+ }
+ 
++// HDAB reviewer downloads a supporting document of a permit application (audited, attachment)
++if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['op'] ?? '') === 'permit_doc') {
++    ehdsStreamApplicationDoc((string) ($_GET['permit'] ?? ''), (string) ($_GET['kind'] ?? ''));
++    exit;
++}
++
+ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+     http_response_code(405);
+     exit;
+@@ -62,7 +68,7 @@ try {
+ 
+         // researcher
+         case 'permit_request':
+-            $permitId = ehdsRequestPermit($_POST);
++            $permitId = ehdsRequestPermit($_POST, $_FILES);
+             ehdsFlash('success', "Permit application $permitId submitted to the HDAB.");
+             break;
+ 
+diff --git a/front_end/openVRE/public/ehds/hdab.php b/front_end/openVRE/public/ehds/hdab.php
+index 7e94288..17d6dc3 100644
+--- a/front_end/openVRE/public/ehds/hdab.php
++++ b/front_end/openVRE/public/ehds/hdab.php
+@@ -76,6 +76,13 @@ require __DIR__ . "/layout_top.inc.php";
+ 							<p><strong>Datasets:</strong> <?php echo ehdsH(implode(', ', array_map(fn($id) => $datasetTitles[$id] ?? $id, (array) $p['datasetIds']))); ?></p>
+ 							<p><strong>Authorised persons:</strong> <?php echo ehdsH(implode(', ', (array) $p['authorisedUsers'])); ?></p>
+ 							<p><strong>Purpose:</strong> <?php echo ehdsH($p['purpose']); ?></p>
++							<p><strong>Supporting documents:</strong>
++								<?php foreach ((array) ($p['documents'] ?? []) as $doc): ?>
++									<a class="btn btn-xs blue" href="applib/ehdsAction.php?op=permit_doc&permit=<?php echo urlencode($p['_id']); ?>&kind=<?php echo urlencode($doc['kind']); ?>"><i class="fa fa-download"></i> <?php echo ehdsH($doc['label']); ?></a>
++									<small><?php echo ehdsH($doc['name']); ?> (sha256 <?php echo ehdsH(substr($doc['sha256'], 0, 12)); ?>…)</small>&nbsp;
++								<?php endforeach; ?>
++								<?php if (empty($p['documents'])): ?><em>none attached</em><?php endif; ?>
++							</p>
+ 							<?php if (!empty($p['requestedUntil'])): ?><p><strong>Requested end date:</strong> <?php echo ehdsH($p['requestedUntil']); ?></p><?php endif; ?>
+ 							<form action="applib/ehdsAction.php" method="post">
+ 								<input type="hidden" name="csrf" value="<?php echo $csrf; ?>">
+diff --git a/front_end/openVRE/public/ehds/researcher.php b/front_end/openVRE/public/ehds/researcher.php
+index 58f2156..098b01b 100644
+--- a/front_end/openVRE/public/ehds/researcher.php
++++ b/front_end/openVRE/public/ehds/researcher.php
+@@ -91,7 +91,7 @@ require __DIR__ . "/layout_top.inc.php";
+ 				<div class="caption"><span class="caption-subject font-dark bold uppercase">Apply for access to datasets</span></div>
+ 			</div>
+ 			<div class="portlet-body">
+-				<form action="applib/ehdsAction.php" method="post">
++				<form action="applib/ehdsAction.php" method="post" enctype="multipart/form-data">
+ 					<input type="hidden" name="csrf" value="<?php echo ehdsH(ehdsCsrfToken()); ?>">
+ 					<input type="hidden" name="op" value="permit_request">
+ 					<div class="form-group">
+@@ -110,6 +110,14 @@ require __DIR__ . "/layout_top.inc.php";
+ 						<?php if (!$available): ?><p>No datasets are available yet.</p><?php endif; ?>
+ 					</div>
+ 					<div class="form-group"><label>Detailed purpose *</label><textarea class="form-control" name="purpose" rows="4" required></textarea></div>
++					<div class="row">
++						<div class="col-md-6">
++							<div class="form-group"><label>Research protocol * <small>(PDF, DOC, DOCX, ODT or TXT, max 20 MB)</small></label><input type="file" class="form-control" name="protocol" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
++						</div>
++						<div class="col-md-6">
++							<div class="form-group"><label>Ethics committee approval * <small>(same formats)</small></label><input type="file" class="form-control" name="ethics" accept=".pdf,.doc,.docx,.odt,.txt" required></div>
++						</div>
++					</div>
+ 					<div class="row">
+ 						<div class="col-md-6">
+ 							<div class="form-group"><label>Requested end date</label><input type="date" class="form-control" name="requested_until"></div>
+diff --git a/front_end/openVRE/public/phplib/ehds.inc.php b/front_end/openVRE/public/phplib/ehds.inc.php
+index d60bdc6..3f9355e 100644
+--- a/front_end/openVRE/public/phplib/ehds.inc.php
++++ b/front_end/openVRE/public/phplib/ehds.inc.php
+@@ -365,7 +365,43 @@ function ehdsIsControlledProject(?string $projectCode, ?string $ownerInternalId)
+     ]) > 0;
+ }
+ 
+-function ehdsRequestPermit(array $input): string
++const EHDS_APPLICATION_DOC_KINDS = [
++    'protocol' => 'Research protocol',
++    'ethics' => 'Ethics committee approval',
++];
++const EHDS_APPLICATION_DOC_EXT = ['pdf', 'doc', 'docx', 'odt', 'txt'];
++const EHDS_APPLICATION_DOC_MAX = 20 * 1024 * 1024;
++
++/**
++ * Validates the supporting documents of an access application (one file per kind, all required).
++ * Returns [kind => upload]. Throws before anything is stored.
++ */
++function ehdsValidateApplicationDocs(array $files): array
++{
++    $out = [];
++    foreach (EHDS_APPLICATION_DOC_KINDS as $kind => $label) {
++        $uploads = ehdsNormaliseUploads($files[$kind] ?? null);
++        if (count($uploads) !== 1) {
++            throw new UnexpectedValueException("Attach exactly one file for: $label.");
++        }
++        $upload = $uploads[0];
++        if ($upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) {
++            throw new UnexpectedValueException("Upload failed for: $label (code {$upload['error']}).");
++        }
++        if ($upload['size'] <= 0 || $upload['size'] > EHDS_APPLICATION_DOC_MAX) {
++            throw new UnexpectedValueException("$label must be between 1 byte and " . (EHDS_APPLICATION_DOC_MAX / 1048576) . " MB.");
++        }
++        $ext = strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION));
++        if (!in_array($ext, EHDS_APPLICATION_DOC_EXT, true)) {
++            throw new UnexpectedValueException("$label: allowed file types are " . implode(', ', EHDS_APPLICATION_DOC_EXT) . ".");
++        }
++        $out[$kind] = $upload + ['ext' => $ext];
++    }
++
++    return $out;
++}
++
++function ehdsRequestPermit(array $input, array $files = []): string
+ {
+     ehdsRequire(Permission::RequestPermit);
+ 
+@@ -392,6 +428,8 @@ function ehdsRequestPermit(array $input): string
+         throw new UnexpectedValueException("A detailed purpose is required (Art. 68(10)(b)).");
+     }
+ 
++    $docUploads = ehdsValidateApplicationDocs($files);
++
+     $open = $GLOBALS['ehdsPermitsCol']->countDocuments([
+         'projectCode' => $projectCode,
+         'ownerInternalId' => $_SESSION['internalUserId'],
+@@ -408,8 +446,28 @@ function ehdsRequestPermit(array $input): string
+         }
+     }
+ 
++    $permitId = ehdsNewId('PERMIT');
++    $docDir = ehdsRoot() . '/applications/' . $permitId;
++    ehdsEnsureDir($docDir);
++    $documents = [];
++    foreach ($docUploads as $kind => $upload) {
++        $stored = $kind . '.' . $upload['ext'];
++        if (!move_uploaded_file($upload['tmp_name'], "$docDir/$stored")) {
++            throw new UnexpectedValueException("Could not store " . EHDS_APPLICATION_DOC_KINDS[$kind] . ".");
++        }
++        chmod("$docDir/$stored", 0640);
++        $documents[] = [
++            'kind' => $kind,
++            'label' => EHDS_APPLICATION_DOC_KINDS[$kind],
++            'name' => cleanName(basename($upload['name'])),
++            'stored' => $stored,
++            'size' => filesize("$docDir/$stored"),
++            'sha256' => hash_file('sha256', "$docDir/$stored"),
++        ];
++    }
++
+     $permit = [
+-        '_id' => ehdsNewId('PERMIT'),
++        '_id' => $permitId,
+         'projectId' => $input['project_id'],
+         'projectCode' => $projectCode,
+         'projectName' => $project['name'] ?? $projectCode,
+@@ -418,13 +476,14 @@ function ehdsRequestPermit(array $input): string
+         'authorisedUsers' => $team,
+         'datasetIds' => $datasetIds,
+         'purpose' => $purpose,
++        'documents' => $documents,
+         'requestedUntil' => sanitizeString($input['requested_until'] ?? ''),
+         'status' => 'requested',
+         'allowedTools' => [],
+         'createdAt' => new UTCDateTime(),
+     ];
+     $GLOBALS['ehdsPermitsCol']->insertOne($permit);
+-    ehdsAudit('permit.requested', ['permitId' => $permit['_id'], 'projectCode' => $projectCode, 'datasetIds' => $datasetIds]);
++    ehdsAudit('permit.requested', ['permitId' => $permit['_id'], 'projectCode' => $projectCode, 'datasetIds' => $datasetIds, 'documents' => array_column($documents, 'sha256', 'kind')]);
+ 
+     return $permit['_id'];
+ }
+@@ -735,6 +794,43 @@ function ehdsDecideRelease(string $id, string $decision, string $comment, bool $
+     ehdsAudit('release.' . $decision, ['requestId' => $id, 'comment' => $comment]);
+ }
+ 
++/**
++ * HDAB reviewer reads a supporting document of a permit application. Path comes from the stored permit.
++ */
++function ehdsStreamApplicationDoc(string $permitId, string $kind): void
++{
++    ehdsRequire(Permission::DecidePermit);
++
++    $permit = ehdsGetPermit($permitId);
++    $entry = null;
++    foreach (($permit['documents'] ?? []) as $candidate) {
++        if ($candidate['kind'] === $kind) {
++            $entry = $candidate;
++        }
++    }
++    if (!$entry) {
++        throw new UnexpectedValueException("Document not part of this application.");
++    }
++
++    $dir = realpath(ehdsRoot() . '/applications/' . $permitId);
++    $abs = $dir ? realpath($dir . '/' . $entry['stored']) : false;
++    if (!$abs || strpos($abs, $dir . DIRECTORY_SEPARATOR) !== 0 || !is_file($abs)) {
++        throw new UnexpectedValueException("Document not available.");
++    }
++
++    ehdsAudit('permit.document_read', ['permitId' => $permitId, 'kind' => $kind]);
++
++    while (ob_get_level() > 0) {
++        ob_end_clean();
++    }
++    header('Content-Type: application/octet-stream');
++    header('X-Content-Type-Options: nosniff');
++    header('Content-Disposition: attachment; filename="' . str_replace(['"', "\r", "\n"], '', $entry['name']) . '"');
++    header('Content-Length: ' . filesize($abs));
++    readfile($abs);
++    exit(0);
++}
++
+ /**
+  * HDAB reviewer reads a requested file. Path comes from the stored request, never from user input.
+  */
+-- 
+2.43.0
+
+From 87c75ff979d69478a0f6f2d82f00a103f5a64c5f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:29:27 +0100
+Subject: [PATCH 5/5] Document EHDS roles, workflow and Windows setup in README
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018VzDC7hDWeDB1UbBf92kC1
+---
+ README.md | 67 +++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+
+diff --git a/README.md b/README.md
+index 4a8d1c4..5ee1bdb 100644
+--- a/README.md
++++ b/README.md
+@@ -2,6 +2,73 @@
+ This is an attempt to implement EHDS roles and workflows to the openVRE-core-dev made with help of Claude Sonnet 5.5 with demostration purpouses only.
+ 
+ 
++## EHDS adaptation
++
++Implements, for demonstration purposes, the roles and workflows of the European Health Data Space (Regulation (EU) 2025/327) on top of openVRE-core-dev.
++
++### Roles (Keycloak realm roles, `roles` claim)
++
++| Role | Can |
++|---|---|
++| `ehds-data-holder` | Upload datasets into HDAB-controlled staging |
++| `ehds-hdab` | Approve/reject datasets, decide permit applications, authorise results release, revoke permits |
++| `ehds-data-user` | Apply for access, work on approved data in a project, request release of results |
++
++### Workflow
++
++1. **Data upload (holder).** Files go to a staging area (Art. 60, 73(2)). Researchers cannot see them until the HDAB approves the dataset (with a note on, e.g., pseudonymisation).
++2. **Access application (researcher).** The researcher selects project and datasets, states the purpose and **attaches the research protocol and the ethics committee approval** (both required; PDF, DOC, DOCX, ODT or TXT, max 20 MB). Documents are stored outside user data; their sha256 is recorded on the permit and in the audit log.
++3. **Data permit (HDAB).** The HDAB reviews the application and downloads the supporting documents (each download is audited), then issues a permit with validity (max 10 years, Art. 68), allowed tools and conditions, or refuses it with a justification. Approved datasets appear in the project as read-only hard links under `ehds/`.
++4. **Processing.** Only tools listed in the permit can run, inside the secure environment. Egress paths (download, view, move, launch) are gated.
++5. **Release of results (HDAB).** The researcher requests release of specific result files. The HDAB inspects them and authorises or refuses. The authorisation is bound to the file's size and modification time, so a file changed afterwards needs a new request. Only authorised files can be downloaded (Art. 73(2)).
++6. **Audit.** Identifiable log of all EHDS actions, kept at least 1 year (Art. 73(1)(e)).
++
++### Main files
++
++- `front_end/openVRE/public/phplib/ehds.inc.php`: core library (datasets, permits, releases, gates, audit).
++- `front_end/openVRE/public/ehds/{holder,hdab,researcher}.php`: role pages.
++- `front_end/openVRE/public/applib/ehdsAction.php`: POST endpoint (CSRF-protected) plus audited GET downloads (`review_file`, `permit_doc`).
++- `mongodb/init_documents/ehds_*.json`, `role_permissions.json`, `mongodb/migrations/ehds-roles.js`, `keycloak/realms/realm-sample.json`.
++- `scripts/ehds_expire.php`: expires permits and releases (schedule it, e.g. daily).
++- `ehds_logic_test.php`: logic test of the core rules.
++
++### Running it (Windows, Docker Desktop, Git Bash)
++
++Run from a normal Windows folder (not WSL), with Docker Desktop running and your user in the `docker-users` group.
++
++1. **Line endings.** Shell scripts must be LF or `bao-server` will not start:
++   ```bash
++   git config core.autocrlf false
++   find . -name '*.sh' -not -path './.git/*' -exec sed -i 's/\r$//' {} +
++   ```
++2. **`.env`** from `.env.sample`. Set `KEYCLOAK_SERVER=http://host.docker.internal:9099` (resolvable from both the browser and the containers; otherwise Apache's `mod_auth_openidc` cannot reach Keycloak and login returns a 500).
++3. **Config.** `cp front_end/openVRE/config/globals.inc.php.sample front_end/openVRE/config/globals.inc.php`. An older copy that lacks `$GLOBALS['userDataDir']` causes "Cannot access VRE data".
++4. **Start:** `docker compose --profile local_auth up -d --build`
++5. **Existing Mongo volume.** `init_documents` only load when the volume is first created. If it predates the EHDS changes, run the migration:
++   ```bash
++   MSYS_NO_PATHCONV=1 docker exec -i my-mongodb mongosh -u user -p user --authenticationDatabase openVRE openVRE --quiet < mongodb/migrations/ehds-roles.js
++   ```
++6. **Keycloak** (`http://host.docker.internal:9099`, realm `project`, client `open-vre`): create three users with passwords and assign the realm roles `ehds-data-user`, `ehds-data-holder`, `ehds-hdab`. Recreating the containers wipes Keycloak users.
++7. Log in at `http://openvre.localhost:8088` (accept the terms of use on first login).
++
++Prefix `docker exec` commands with `MSYS_NO_PATHCONV=1` in Git Bash, otherwise paths starting with `/` get rewritten.
++
++### Troubleshooting
++
++| Symptom | Cause / fix |
++|---|---|
++| `bao-server` does not start | CRLF in `openbao-dev-entrypoint.sh`; see step 1 |
++| Internal Server Error on login | Keycloak not reachable from Apache; see step 2 |
++| "Cannot access VRE data" | `userDataDir` missing in `globals.inc.php`; see step 3 |
++| No EHDS menu / roles missing | Mongo volume predates the patch; see step 5 |
++| Huge logo or unstyled EHDS pages | Page name missing from the layout whitelist in `htmlib/header.inc.php` (`holder`, `hdab`, `researcher` must be listed) |
++
++### Status
++
++Tested end to end so far: holder upload, HDAB dataset approval, researcher application (with documents). Still to test: permit issue and project attach (hard links across the Windows bind mount), running a tool, release request and authorised download.
++
++
++
+ # Open Virtual Research Environment core development (openVRE-core-dev)
+ 
+ OpenVRE (Open Virtual Research Environment) is an open-source, cloud-based platform designed to facilitate the creation, 
+-- 
+2.43.0
+

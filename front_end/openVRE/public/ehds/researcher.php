@@ -12,6 +12,7 @@ if (!ehdsCan(Permission::RequestPermit)) {
 ehdsExpirePermits();
 
 $ehdsTitle = "Permits & results";
+$ehdsRole = "researcher";
 $internalId = $_SESSION['internalUserId'];
 $projects = getProjects_byOwner();
 $available = ehdsListDatasets(['state' => 'available']);
