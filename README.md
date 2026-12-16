@@ -149,6 +149,7 @@ The audit trail is the Mongo collection `ehds_audit` (timestamp, event, actor e-
 
 **Security hardening (secure processing environment, Art. 73)**
 Tool jobs run as Docker containers (`Tooljob.php`), and the current setup is not isolated enough for real health data:
+- **safeVRE.** The openVRE developers announced safeVRE, a version of openVRE that meets the security measures, at the Impact-Data meeting in Madrid (Monday 14 December 2026). Nothing is public yet. The items below depend on it: when it is released, check whether it covers container isolation, no open connections from project environments, non-root tools with resource limits, interactive sessions (RStudio) and registration of files written inside a session, and drop what it covers here. Keep our EHDS layer (permits, HDAB steps, egress gates, audit) and test that the gates still hold on top of it. Until then the current set-up is for demos only.
 - [ ] The container mounts the user's **whole** data directory, so a job in one project can read and write the user's other projects. Mount only the active project's folder, with the dataset links read-only.
 - [ ] Containers run `--privileged` with `/var/run/docker.sock` mounted, so a tool can start other containers and reach the host and other users' data. Remove both.
 - [ ] Containers join the same Docker network as Mongo and the front end, with no egress limits. Use an isolated network with no internet and no access to internal services.
