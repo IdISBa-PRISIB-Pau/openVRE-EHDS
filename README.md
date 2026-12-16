@@ -89,7 +89,7 @@ The full flow has been tested end to end on Docker Desktop (Windows): holder upl
 
 ### Conformity with the reference specifications
 
-References: TEHDAS2 [D7.4, technical specification for secure processing environments](https://zenodo.org/records/20266473) (Feb 2026) and its [guideline on using data in an SPE](https://tehdas.eu/wp-content/uploads/2025/10/guideline-on-how-to-use-data-in-a-secure-processing-environment.pdf); EOSC Health Data Task Force [Deliverable 1](https://zenodo.org/records/19254262) (Mar 2026, a landscape and gap analysis that sets no requirements). These are **non-binding** preparatory work. The binding text is Art. 73 EHDS; the implementing act on secure processing environments is due 27 March 2027, so this table is a snapshot against the drafts, not a certification. IDs are D7.4 requirement IDs. Reviewed once from summaries of the documents (D7.4 annexes not read): recheck against the source before relying on it.
+References: TEHDAS2 [D7.4, technical specification for secure processing environments](https://zenodo.org/records/20266473) (Feb 2026) and its [guideline on using data in an SPE](https://tehdas.eu/wp-content/uploads/2025/10/guideline-on-how-to-use-data-in-a-secure-processing-environment.pdf); EOSC Health Data Task Force [Deliverable 1](https://zenodo.org/records/19254262) (Mar 2026, a landscape and gap analysis that sets no requirements). EOSC-ENTRUST [TRE Requirements Repository](https://inab.github.io/ENTRUST_TRE_Requirements_Repository/docs) (69 baselined requirements for trusted research environments, IDs `R001` to `R076`; not EHDS-specific; read from a copy of the repository) and the EOSC-ENTRUST [blueprint D13.4 v1](https://health-ri.github.io/AIDA/resources/EOSC-ENTRUST_D13.4-blueprint-v1.pdf) (draft). These are **non-binding** preparatory work. The binding text is Art. 73 EHDS; the implementing act on secure processing environments is due 27 March 2027, so this table is a snapshot against the drafts, not a certification. IDs are D7.4 requirement IDs. Reviewed once from summaries of the documents (D7.4 annexes not read): recheck against the source before relying on it.
 
 | Requirement | Status | Where we stand |
 |---|---|---|
@@ -101,7 +101,7 @@ References: TEHDAS2 [D7.4, technical specification for secure processing environ
 | OPR-21: halt access promptly | Met | Revoking a permit ejects members on their next request |
 | Pseudonymised inside, anonymous outside (guideline) | Met | HDAB treatments and release review |
 | Team changes need an approved permit amendment (guideline) | Open | Team is fixed at approval; amendment flow is on the to-do list |
-| Linking with other data must be declared and authorised in the permit (guideline) | Partial | Imported files are free while unchanged. Needs a per-permit "researcher may import files" option, off by default, and a declaration in the application |
+| Linking with other data must be declared and authorised in the permit (guideline); ENTRUST R049 (import requests must be part of the project application) | Partial | Imported files are free while unchanged. Needs a per-permit "researcher may import files" option, off by default, and a declaration in the application |
 | SPER-7: no open connections from project environments | Open | Tool containers share the Docker network (see security hardening) |
 | EHDSR-5, TIR-22, OPR-11: strong authentication (MFA) | Open | Keycloak is used; MFA is not enforced or documented |
 | EHDSR-8, OPR-18: logs kept at least 1 year, integrity protected (5 years recommended) | Open | Plain Mongo documents; no tamper evidence, retention policy or export |
@@ -112,6 +112,29 @@ References: TEHDAS2 [D7.4, technical specification for secure processing environ
 | TIR-18: interactive remote-desktop access | Different design | Tool-based processing instead |
 | Metadata in HealthDCAT-AP (EOSC D1; the standard EHDS prescribes) | Open | Catalogue is not exported in that format |
 | Organisational duties: ISMS (ISO 27001), DPIA, internal/external audits, training, incident notification (OPR-7 to 14, 19, 20, 24) | Operator | Outside the software; the audit export and reports below support them |
+
+
+**EOSC-ENTRUST requirements (selected).** The ENTRUST repository is a general TRE catalogue, so only the requirements that apply to this software are listed. Priority numbers are not explained in the part I read, so they are not used here.
+
+| Requirement | Status | Where we stand |
+|---|---|---|
+| R013, R071: output release following statistical disclosure control (SDC) with clear rules | Partial | The HDAB reviews every release by hand. No written SDC rules or automatic check (for example a minimum cell count in result tables) |
+| R057, R062: governance checks at several stages without bottlenecks; automate the reviews | Partial | Checks at dataset approval, permit and release, not at job submission. The HDAB review is fully manual |
+| R003, R063: de-identification guidelines; automated anonymisation | Met | HDAB treatments and k-anonymity |
+| R049: import requests must be part of the project application | Partial | See the imported files row above |
+| R023, R039: data quality checks and a quality label | Open | Data quality label to-do (Art. 78) |
+| R024, R046, R050: two-factor authentication; diverse user groups; identity freshness | Open | Keycloak; not enforced or checked |
+| R014, R047, R052: safe-researcher training recorded in the identity; access by attributes (affiliation, ethics approval) | Partial | Permit applications carry documents. No training or certification record before a permit |
+| R031: data kept only for the agreed period | Partial | Expiry script not scheduled |
+| R034: backup of analyses for the project's length | Open | |
+| R009, R025: archive code and intermediate results for reproducibility; R010: persistent IDs for datasets | Open | |
+| R001, R008: encryption in transit and at rest | Open | See above |
+| R041: misuse alerts beyond logging | Open | |
+| R053, R054, R065: logging, searchable audit views, GDPR-compliant audit retention and privacy of audit data | Partial | Audit exists. Search, retention and a privacy review of what the log stores (IP address, e-mail) are open |
+| R006: access to open resources (reference data, ontologies) from inside the environment | Partial | Researchers can import non-personal files. No internet access from tools |
+| R004, R028: certification (ISO 27001, 27701) | Operator | |
+
+The repository also provides a Requirement Adoption Traceability Matrix template (xlsx: evidence per requirement, evidence type, responsible actor). Fill it in once the implementing act is out and use it as the formal conformity record.
 
 ### To do
 
@@ -136,6 +159,13 @@ References: TEHDAS2 [D7.4, technical specification for secure processing environ
 - [ ] **Authentication.** Enforce and document MFA in Keycloak; confirm idle-session locking; keep the OIDC set-up compatible with eIDAS and AARC / Life Science Login.
 - [ ] **Further reference checklist.** Compare with SATRE (trusted research environment specification) and the EOSC-ENTRUST blueprint once the SPE implementing act is out (27 March 2027), and rerun the conformity table.
 - [ ] **Demo set-up that does not depend on the network.** `KEYCLOAK_SERVER=http://host.docker.internal:9099` breaks whenever the computer's IP address changes (Docker Desktop keeps an entry for that name in the Windows hosts file, and it can point to an old IP address, so the browser times out on login). Fix prepared but not applied: use `http://keycloak.localhost:9099` instead. Browsers send any `*.localhost` name to the same machine, and `docker-compose.yml` maps the name to the host for the `front_end` and `bao-server` containers (`extra_hosts: "keycloak.localhost:host-gateway"`). Needs a recreated Keycloak container (check that the users in the `keycloak_data` volume survive), a changed `.env`, and updated README set-up lines. Test on a second machine and on another network before the next demo.
+- [ ] **Output rules (SDC) and automation of the HDAB review (ENTRUST R013, R057, R062).** Write down the disclosure-control rules for results (for example minimum cell counts, no individual-level rows) and show an automatic pre-check next to each release request, so the HDAB confirms rather than discovers. Consider also checking at job submission.
+- [ ] **PI as first-level check of releases (ENTRUST blueprint).** ENTRUST makes the PI the output and input approver. Under the EHDS the HDAB must still verify (EHDSR-13), so the PI could only be a first step before the HDAB, not a replacement.
+- [ ] **Researcher training and certification record (ENTRUST R014, R047; D7.4 OPR-24).** A flag or record, checked before a permit is issued, that the person completed the HDAB's safe-researcher training.
+- [ ] **Archiving for reproducibility, backup and persistent IDs (ENTRUST R009, R025, R034, R010).** Archive the code, parameters and intermediate results of each project for the retention period, with a documented backup, and give datasets persistent identifiers for citation.
+- [ ] **Misuse alerts (ENTRUST R041).** Alert the HDAB on unusual activity, for example many release requests, repeated denied downloads or access outside working hours.
+- [ ] **Privacy of the audit log (ENTRUST R065).** Review what the log stores about people (e-mail, IP address), who can read it and how long it is kept.
+- [ ] **Matrix for conformity evidence.** Fill in the ENTRUST adoption traceability matrix once the SPE implementing act is out (27 March 2027).
 - [ ] Workflow diagram on the role pages: shipped; review wording and article references with a legal reviewer.
 - [x] **Variable classification and HDAB treatment** (built, see the workflow above). Possible extensions: automatic detection of likely identifiers from column names and values (the holder stays in control), more methods (noise, microaggregation, l-diversity or t-closeness checks), treatment of files other than CSV/TSV, a configurable k threshold per permit, and a second approver for access to the original files.
 
